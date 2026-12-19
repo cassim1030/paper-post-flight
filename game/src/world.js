@@ -464,3 +464,16 @@ function damageBoss(g, dmg, onCore) {
     g.events.push(g.clearStats.final ? 'win' : 'clear');
   }
 }
+
+// Pause-menu "restart level": back to THIS town's start, lives kept.
+export function restartLevel(g) {
+  g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
+  g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
+  g.boss = null; g.bossSpawned = false; g.warning = 0;
+  g.hull = g.diff.hull; g.bombs = Math.max(g.bombs, 2);
+  g.chain = 0; g.chainTimer = 0;
+  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.5;
+  g.respawnBanner = 0;
+  g.mode = 'play';
+  g.events.push('respawn');
+}

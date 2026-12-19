@@ -1,7 +1,7 @@
 // PAPER POST — synthesized WebAudio SFX + a warm music-box loop.
 // No audio files; everything is oscillators/noise, unlocked on first input.
 
-let actx = null, master = null, musicTimer = null, stepIdx = 0;
+let actx = null, master = null, musicTimer = null, stepIdx = 0, muted = false;
 
 export function unlockAudio() {
   if (actx) { if (actx.state === 'suspended') actx.resume().catch(() => {}); return; }
@@ -38,8 +38,12 @@ function noise(dur, vol = 0.6, freq = 900) {
   src.start();
 }
 
+export function setMuted(m) {
+  muted = m;
+  if (master) master.gain.value = m ? 0 : 0.32;
+}
 export function playEvent(name) {
-  if (!actx) return;
+  if (!actx || muted) return;
   switch (name) {
     case 'shoot': tone(880 + Math.random() * 160, 0.07, 'square', 0.10, 440); break;
     case 'espit': tone(220, 0.12, 'sawtooth', 0.07, 130); break;
@@ -69,7 +73,7 @@ const BASS = [131, 98, 110, 98];
 export function startMusic() {
   if (!actx || musicTimer) return;
   musicTimer = setInterval(() => {
-    if (!actx || actx.state !== 'running') return;
+    if (!actx || actx.state !== 'running' || muted) return;
     const i = stepIdx++;
     tone(MELODY[i % MELODY.length], 0.34, 'sine', 0.13);
     if (i % 4 === 0) tone(BASS[(i / 4) % BASS.length | 0], 1.1, 'triangle', 0.16);

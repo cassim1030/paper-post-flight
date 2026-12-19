@@ -26,13 +26,16 @@ and all) to deliver the last letter. Three towns, three bosses, a
 | Throttle | `←` `→` (or `A` / `D`) |
 | Stamp shots | `SPACE` / `J` / mouse hold |
 | Ink bomb (clears enemy shots) | `X` / `K` |
-| Pause · Language | `P` · `L` (or the EN/中文 button) |
+| Pause (Resume / Restart Level / Quit to Title) | `P` / `Esc` or ❚❚ button; auto-pauses when the tab loses focus |
+| Language | `L` (or the EN/中文 button) |
 | Difficulty | title-screen buttons or `1` `2` `3` |
 
 ### Mobile / 手機
 - **Hold anywhere** on the field — climb + fire; release to glide down.
 - **FIRE / 射擊** button — shoot without climbing.
-- **BOMB / 炸彈** button — ink bomb.
+- **BOMB / 炸彈** button — ink bomb. **❚❚** (top-right) — pause menu:
+  Resume / Restart Level / Quit to Title. 暫停選單：繼續／重開本關／回標題；
+  切換分頁或視窗失焦會自動暫停，暫停時靜音、畫面與計時凍結。
 - 按住畫面任意處 — 爬升＋射擊；放開滑翔下降。FIRE 只射擊、BOMB 放炸彈。
 
 ### Goal / 目標

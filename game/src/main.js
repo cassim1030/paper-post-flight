@@ -1,9 +1,9 @@
 // PAPER POST — shell: input (keyboard/mouse/touch), persistence with
 // localStorage try/catch + in-memory fallback (sandbox-iframe safe),
 // fixed-step loop, and ?shot= staging for screenshots.
-import { createGame, startRun, step, LEVELS, hurtCourier } from './world.js';
+import { createGame, startRun, step, LEVELS, hurtCourier, restartLevel } from './world.js';
 import { draw, loadAssets, UI } from './render.js';
-import { unlockAudio, playEvent, startMusic } from './audio.js';
+import { unlockAudio, playEvent, startMusic, setMuted } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -46,7 +46,13 @@ const game = createGame(seed, ui.difficulty);
 function beginRun() {
   game.difficulty = ui.difficulty;
   startRun(game);
+  ui.paused = false; setMuted(false);
   unlockAudio(); startMusic();
+}
+function setPaused(p) {
+  ui.paused = p;
+  setMuted(p); // sound muted while paused
+  pointers.clear();
 }
 
 // --- screenshot staging (?shot=title|play|boss|clear|end) ---
@@ -121,6 +127,13 @@ canvas.addEventListener('pointerdown', (e) => {
     if (inRect(p, UI.start)) { beginRun(); return; }
     return;
   }
+  if (ui.paused) {
+    if (inRect(p, UI.resume)) setPaused(false);
+    else if (inRect(p, UI.restartLv)) { restartLevel(game); setPaused(false); }
+    else if (inRect(p, UI.quitTitle)) { game.mode = 'title'; setPaused(false); }
+    return;
+  }
+  if (game.mode === 'play' && inRect(p, UI.pauseBtn)) { setPaused(true); return; }
   if (game.mode !== 'play') {
     if (game.mode === 'continue' && inRect(p, UI.titleBtn)) { game.mode = 'title'; return; }
     if (inRect(p, UI.confirm)) pressConfirm();
@@ -148,7 +161,10 @@ addEventListener('keydown', (e) => {
   unlockAudio(); startMusic();
   if (e.code === 'KeyL') toggleLang();
   if (e.code === 'KeyT' && game.mode === 'continue') game.mode = 'title';
-  if (e.code === 'KeyP' || e.code === 'Escape') ui.paused = !ui.paused;
+  if ((e.code === 'KeyP' || e.code === 'Escape') && game.mode === 'play') setPaused(!ui.paused);
+  if (ui.paused && e.code === 'Enter') setPaused(false);
+  if (ui.paused && e.code === 'KeyR') { restartLevel(game); setPaused(false); }
+  if (ui.paused && (e.code === 'KeyT' || e.code === 'KeyQ')) { game.mode = 'title'; setPaused(false); }
   if (e.code === 'KeyX' || e.code === 'KeyK') bombQueued = true;
   if (e.code === 'Enter' || (e.code === 'Space' && game.mode !== 'play')) pressConfirm();
   if (game.mode === 'title' && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
@@ -172,13 +188,20 @@ function readInput() {
   };
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && game.mode === 'play' && !ui.paused) setPaused(true);
+});
+addEventListener('blur', () => {
+  if (game.mode === 'play' && !ui.paused) setPaused(true);
+});
+
 // --- loop ---
 let last = performance.now(), acc = 0, savedBestFor = '';
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  ui.time += dt;
+  if (!ui.paused) ui.time += dt;
   if (!ui.paused && !shot) {
     acc += dt;
     const input = readInput();
@@ -208,7 +231,7 @@ window.__paperPost = () => ({
   boss: game.boss ? { kind: game.boss.kind, hp: game.boss.hp, phase: game.boss.phase } : null,
   lives: game.lives, respawns: game.respawns, continues: game.continues,
   courierY: Math.round(game.courier.y), vy: Math.round(game.courier.vy),
-  lang: ui.lang, difficulty: ui.difficulty,
+  lang: ui.lang, difficulty: ui.difficulty, paused: ui.paused, dist: Math.round(game.dist),
 });
 
 // Debug handle for headless respawn/checkpoint verification.

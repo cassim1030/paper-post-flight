@@ -469,12 +469,25 @@ function damageBoss(g, dmg, onCore) {
   }
 }
 
+// Pause-menu "restart level": back to THIS town's start, lives kept.
+function restartLevel(g) {
+  g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
+  g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
+  g.boss = null; g.bossSpawned = false; g.warning = 0;
+  g.hull = g.diff.hull; g.bombs = Math.max(g.bombs, 2);
+  g.chain = 0; g.chainTimer = 0;
+  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.5;
+  g.respawnBanner = 0;
+  g.mode = 'play';
+  g.events.push('respawn');
+}
+
 
 // ---- audio.js ----
 // PAPER POST — synthesized WebAudio SFX + a warm music-box loop.
 // No audio files; everything is oscillators/noise, unlocked on first input.
 
-let actx = null, master = null, musicTimer = null, stepIdx = 0;
+let actx = null, master = null, musicTimer = null, stepIdx = 0, muted = false;
 
 function unlockAudio() {
   if (actx) { if (actx.state === 'suspended') actx.resume().catch(() => {}); return; }
@@ -511,8 +524,12 @@ function noise(dur, vol = 0.6, freq = 900) {
   src.start();
 }
 
+function setMuted(m) {
+  muted = m;
+  if (master) master.gain.value = m ? 0 : 0.32;
+}
 function playEvent(name) {
-  if (!actx) return;
+  if (!actx || muted) return;
   switch (name) {
     case 'shoot': tone(880 + Math.random() * 160, 0.07, 'square', 0.10, 440); break;
     case 'espit': tone(220, 0.12, 'sawtooth', 0.07, 130); break;
@@ -542,7 +559,7 @@ const BASS = [131, 98, 110, 98];
 function startMusic() {
   if (!actx || musicTimer) return;
   musicTimer = setInterval(() => {
-    if (!actx || actx.state !== 'running') return;
+    if (!actx || actx.state !== 'running' || muted) return;
     const i = stepIdx++;
     tone(MELODY[i % MELODY.length], 0.34, 'sine', 0.13);
     if (i % 4 === 0) tone(BASS[(i / 4) % BASS.length | 0], 1.1, 'triangle', 0.16);
@@ -572,7 +589,7 @@ const STR = {
   en: {
     sub: 'The fox courier vs. the ink thieves', start: 'TAKE OFF',
     how: ['HOLD ↑/W/mouse/touch — climb · RELEASE — glide down',
-          '←→ throttle · SPACE/J/click — stamps · X/K — ink bomb',
+          '←→ throttle · SPACE/J/click — stamps · X/K — bomb · P — pause',
           'P capsules power up · stamp rings · graze ink for CHAIN',
           'Shot down? Respawn in THIS town (boss checkpoint) — never back to Lv1',
           'Beat all 3 town bosses — MISSION COMPLETE!'],
@@ -582,7 +599,7 @@ const STR = {
     winSub: 'The last letter reached the lighthouse post office.',
     over: 'RETURN TO SENDER…', overSub: 'The ink thieves got the mail this time.',
     again: 'FLY AGAIN', best: 'BEST', kills: 'Downed', rings: 'Rings',
-    graze: 'Graze', maxChain: 'Max chain', paused: 'PAUSED — P to resume',
+    graze: 'Graze', maxChain: 'Max chain', paused: 'PAUSED', resume: 'RESUME ▶', restartLv: 'RESTART LEVEL', quitTitle: 'QUIT TO TITLE',
     fire: 'FIRE', bomb: 'BOMB', diff: ['EASY', 'NORMAL', 'HARD'],
     core: 'hit the glowing stamp-seal core ×2',
     respawn: 'BACK IN THE AIR!', respawnSub: 'respawned in this town — keep going',
@@ -592,7 +609,7 @@ const STR = {
   zh: {
     sub: '狐狸郵差大戰偷信的墨水怪', start: '起飛送件',
     how: ['按住 ↑/W/滑鼠/觸控 — 爬升 · 放開 — 滑翔下降',
-          '←→ 油門 · SPACE/J/點擊 — 郵票射擊 · X/K — 墨水炸彈',
+          '←→ 油門 · SPACE/J/點擊 — 射擊 · X/K — 炸彈 · P — 暫停',
           '撿 P 膠囊強化 · 穿郵戳環 · 擦彈累積 CHAIN 連鎖',
           '被擊落在本鎮重生（BOSS 檢查點），絕不回第一關',
           '擊敗三座郵鎮 BOSS — MISSION COMPLETE！'],
@@ -602,7 +619,7 @@ const STR = {
     winSub: '最後一封信送到了燈塔郵局。',
     over: '退回寄件人…', overSub: '這次信被墨水怪搶走了。',
     again: '再飛一次', best: '最佳', kills: '擊墜', rings: '郵戳環',
-    graze: '擦彈', maxChain: '最高連鎖', paused: '暫停 — 按 P 繼續',
+    graze: '擦彈', maxChain: '最高連鎖', paused: '暫停', resume: '繼續 ▶', restartLv: '重開本關', quitTitle: '回標題',
     fire: '射擊', bomb: '炸彈', diff: ['簡單', '普通', '困難'],
     core: '打發光的郵戳核心 ×2 傷害',
     respawn: '重新出發！', respawnSub: '在本鎮重生，繼續送件',
@@ -643,6 +660,10 @@ const UI = {
   fire: { x: 878, y: 448, r: 48 },
   bomb: { x: 772, y: 474, r: 37 },
   titleBtn: { x: 395, y: 502, w: 170, h: 34 },
+  pauseBtn: { x: 884, y: 58, w: 62, h: 42 },
+  resume: { x: 350, y: 252, w: 260, h: 52 },
+  restartLv: { x: 350, y: 318, w: 260, h: 52 },
+  quitTitle: { x: 350, y: 384, w: 260, h: 52 },
 };
 
 const FONT = '"Trebuchet MS","PingFang TC","Microsoft JhengHei",sans-serif';
@@ -843,6 +864,7 @@ function drawHud(ctx, g, ui, S) {
   ctx.fillRect(18, 53, 250 * Math.min(1, g.dist / lv.len), 4);
   sprite(ctx, 'option', 18 + 250 * Math.min(1, g.dist / lv.len), 53, 24);
   button(ctx, UI.lang, ui.lang === 'zh' ? 'EN' : '中文', false, 19);
+  if (g.mode === 'play') button(ctx, UI.pauseBtn, '❚❚', false, 20);
 
   const b = g.boss;
   if (b && b.entered) {
@@ -954,8 +976,13 @@ function draw(ctx, g, ui) {
       button(ctx, UI.titleBtn, S.toTitle, false, 17);
     }
     if (ui.paused) {
-      ctx.fillStyle = 'rgba(20,15,12,.55)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-      text(ctx, S.paused, 480, 270, 34, PAL.hero);
+      ctx.fillStyle = 'rgba(20,15,12,.62)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      panel(ctx, 300, 118, 360, 344);
+      sprite(ctx, 'hero', 480, 172, 118);
+      text(ctx, `❚❚ ${S.paused}`, 480, 222, 36, '#ffd166');
+      button(ctx, UI.resume, S.resume, true, 24);
+      button(ctx, UI.restartLv, S.restartLv, false, 22);
+      button(ctx, UI.quitTitle, S.quitTitle, false, 22);
     }
   }
   ctx.restore();
@@ -1012,7 +1039,13 @@ const game = createGame(seed, ui.difficulty);
 function beginRun() {
   game.difficulty = ui.difficulty;
   startRun(game);
+  ui.paused = false; setMuted(false);
   unlockAudio(); startMusic();
+}
+function setPaused(p) {
+  ui.paused = p;
+  setMuted(p); // sound muted while paused
+  pointers.clear();
 }
 
 // --- screenshot staging (?shot=title|play|boss|clear|end) ---
@@ -1087,6 +1120,13 @@ canvas.addEventListener('pointerdown', (e) => {
     if (inRect(p, UI.start)) { beginRun(); return; }
     return;
   }
+  if (ui.paused) {
+    if (inRect(p, UI.resume)) setPaused(false);
+    else if (inRect(p, UI.restartLv)) { restartLevel(game); setPaused(false); }
+    else if (inRect(p, UI.quitTitle)) { game.mode = 'title'; setPaused(false); }
+    return;
+  }
+  if (game.mode === 'play' && inRect(p, UI.pauseBtn)) { setPaused(true); return; }
   if (game.mode !== 'play') {
     if (game.mode === 'continue' && inRect(p, UI.titleBtn)) { game.mode = 'title'; return; }
     if (inRect(p, UI.confirm)) pressConfirm();
@@ -1114,7 +1154,10 @@ addEventListener('keydown', (e) => {
   unlockAudio(); startMusic();
   if (e.code === 'KeyL') toggleLang();
   if (e.code === 'KeyT' && game.mode === 'continue') game.mode = 'title';
-  if (e.code === 'KeyP' || e.code === 'Escape') ui.paused = !ui.paused;
+  if ((e.code === 'KeyP' || e.code === 'Escape') && game.mode === 'play') setPaused(!ui.paused);
+  if (ui.paused && e.code === 'Enter') setPaused(false);
+  if (ui.paused && e.code === 'KeyR') { restartLevel(game); setPaused(false); }
+  if (ui.paused && (e.code === 'KeyT' || e.code === 'KeyQ')) { game.mode = 'title'; setPaused(false); }
   if (e.code === 'KeyX' || e.code === 'KeyK') bombQueued = true;
   if (e.code === 'Enter' || (e.code === 'Space' && game.mode !== 'play')) pressConfirm();
   if (game.mode === 'title' && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
@@ -1138,13 +1181,20 @@ function readInput() {
   };
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && game.mode === 'play' && !ui.paused) setPaused(true);
+});
+addEventListener('blur', () => {
+  if (game.mode === 'play' && !ui.paused) setPaused(true);
+});
+
 // --- loop ---
 let last = performance.now(), acc = 0, savedBestFor = '';
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  ui.time += dt;
+  if (!ui.paused) ui.time += dt;
   if (!ui.paused && !shot) {
     acc += dt;
     const input = readInput();
@@ -1174,7 +1224,7 @@ window.__paperPost = () => ({
   boss: game.boss ? { kind: game.boss.kind, hp: game.boss.hp, phase: game.boss.phase } : null,
   lives: game.lives, respawns: game.respawns, continues: game.continues,
   courierY: Math.round(game.courier.y), vy: Math.round(game.courier.vy),
-  lang: ui.lang, difficulty: ui.difficulty,
+  lang: ui.lang, difficulty: ui.difficulty, paused: ui.paused, dist: Math.round(game.dist),
 });
 
 // Debug handle for headless respawn/checkpoint verification.
