@@ -1,0 +1,80 @@
+// PAPER POST — synthesized WebAudio SFX + a warm music-box loop.
+// No audio files; everything is oscillators/noise, unlocked on first input.
+
+let actx = null, master = null, musicTimer = null, stepIdx = 0;
+
+export function unlockAudio() {
+  if (actx) { if (actx.state === 'suspended') actx.resume().catch(() => {}); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    master = actx.createGain();
+    master.gain.value = 0.32;
+    master.connect(actx.destination);
+  } catch { actx = null; }
+}
+
+function tone(freq, dur, type = 'square', vol = 0.5, slideTo = null, delay = 0) {
+  if (!actx) return;
+  const t0 = actx.currentTime + delay;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t0);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
+  g.gain.setValueAtTime(vol, t0);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  o.connect(g).connect(master);
+  o.start(t0); o.stop(t0 + dur + 0.02);
+}
+
+function noise(dur, vol = 0.6, freq = 900) {
+  if (!actx) return;
+  const n = Math.floor(actx.sampleRate * dur);
+  const buf = actx.createBuffer(1, n, actx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const src = actx.createBufferSource(); src.buffer = buf;
+  const f = actx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
+  const g = actx.createGain(); g.gain.value = vol;
+  src.connect(f).connect(g).connect(master);
+  src.start();
+}
+
+export function playEvent(name) {
+  if (!actx) return;
+  switch (name) {
+    case 'shoot': tone(880 + Math.random() * 160, 0.07, 'square', 0.10, 440); break;
+    case 'espit': tone(220, 0.12, 'sawtooth', 0.07, 130); break;
+    case 'boom': noise(0.32, 0.55, 700); tone(120, 0.3, 'triangle', 0.5, 45); break;
+    case 'ring': tone(1318, 0.16, 'sine', 0.35); tone(1760, 0.22, 'sine', 0.3, null, 0.07); break;
+    case 'graze': tone(2093, 0.08, 'sine', 0.16); break;
+    case 'power': [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.16, 'square', 0.22, null, i * 0.07)); break;
+    case 'hurt': tone(320, 0.28, 'sawtooth', 0.4, 90); noise(0.2, 0.35, 1200); break;
+    case 'bomb': noise(0.7, 0.8, 500); tone(90, 0.65, 'triangle', 0.7, 32); break;
+    case 'warn': [0, 0.28, 0.56].forEach((d) => tone(392, 0.2, 'square', 0.3, null, d)); break;
+    case 'summon': tone(196, 0.3, 'sawtooth', 0.2, 392); break;
+    case 'dash': noise(0.4, 0.3, 1800); break;
+    case 'phase': tone(147, 0.5, 'sawtooth', 0.35, 73); noise(0.4, 0.4, 800); break;
+    case 'clear': case 'win':
+      [523, 659, 784, 1046, 784, 1046].forEach((f, i) => tone(f, 0.3, 'triangle', 0.35, null, i * 0.14));
+      break;
+    case 'down': tone(392, 0.5, 'sawtooth', 0.35, 98); noise(0.45, 0.5, 700); break;
+    case 'respawn': [392, 523, 659].forEach((f, i) => tone(f, 0.2, 'triangle', 0.3, null, i * 0.09)); break;
+    case 'continue': [262, 262, 392].forEach((f, i) => tone(f, 0.3, 'square', 0.22, null, i * 0.2)); break;
+    case 'over': [392, 330, 262, 196].forEach((f, i) => tone(f, 0.4, 'triangle', 0.35, null, i * 0.22)); break;
+  }
+}
+
+// Gentle postal music-box: pentatonic arpeggio over a soft bass.
+const MELODY = [659, 784, 880, 784, 659, 587, 659, 523, 587, 659, 784, 880, 1046, 880, 784, 659];
+const BASS = [131, 98, 110, 98];
+export function startMusic() {
+  if (!actx || musicTimer) return;
+  musicTimer = setInterval(() => {
+    if (!actx || actx.state !== 'running') return;
+    const i = stepIdx++;
+    tone(MELODY[i % MELODY.length], 0.34, 'sine', 0.13);
+    if (i % 4 === 0) tone(BASS[(i / 4) % BASS.length | 0], 1.1, 'triangle', 0.16);
+  }, 285);
+}
+export function stopMusic() {
+  if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+}
