@@ -2,11 +2,15 @@
 // An autopilot (aim at foes/boss core, chase rings/capsules, dodge ink,
 // panic-bomb) flies 200 seeded Normal runs through the pure world model.
 // Gate: >=190 wins, so "beatable on Normal" is measured, not claimed.
+// Death = GAME OVER menu: the bot Continues at the checkpoint while
+// the level's 3 continues last, then Restarts the level (same options
+// a player has; no auto-respawn).
 import { createGame, startRun, step, BOSS_CORE } from '../game/src/world.js';
 
 function autopilot(g) {
   const c = g.courier;
-  if (g.mode === 'clear' || g.mode === 'continue') return { confirm: true };
+  if (g.mode === 'clear') return { confirm: true };
+  if (g.mode === 'over') return g.continuesLeft > 0 ? { confirm: true } : { restart: true };
   let targetY = 270;
   const capsule = g.capsules[0];
   const ring = g.rings.find((r) => !r.got && r.x > c.x - 10);
@@ -46,21 +50,21 @@ function autopilot(g) {
 }
 
 const N = 200;
-let wins = 0, score = 0, kills = 0, rings = 0, graze = 0, chains = 0, respawns = 0, continues = 0;
+let wins = 0, score = 0, kills = 0, rings = 0, graze = 0, chains = 0, respawns = 0, continues = 0, restarts = 0;
 const reasons = {};
 for (let seed = 1; seed <= N; seed++) {
   const g = createGame(seed * 7919, 'normal');
   startRun(g);
-  for (let i = 0; i < 60 * 300 && ['play', 'clear', 'continue'].includes(g.mode); i++) {
+  for (let i = 0; i < 60 * 300 && ['play', 'clear', 'over'].includes(g.mode); i++) {
     step(g, autopilot(g), 1 / 60);
     g.events.length = 0;
   }
   if (g.mode === 'win') wins++;
   else reasons[`${g.mode}@lv${g.levelIdx + 1}`] = (reasons[`${g.mode}@lv${g.levelIdx + 1}`] || 0) + 1;
   score += g.score; kills += g.kills; rings += g.ringsGot;
-  graze += g.graze; chains += g.bestChain; respawns += g.respawns; continues += g.continues;
+  graze += g.graze; chains += g.bestChain; respawns += g.respawns; continues += g.continues; restarts += g.restarts;
 }
-console.log(`runs ${N}  wins ${wins} (${(wins / N * 100).toFixed(0)}%)  respawns ${respawns}  continues ${continues}  fails ${JSON.stringify(reasons)}`);
+console.log(`runs ${N}  wins ${wins} (${(wins / N * 100).toFixed(0)}%)  respawns ${respawns}  continues ${continues}  restarts ${restarts}  fails ${JSON.stringify(reasons)}`);
 console.log(`avg score ${Math.round(score / N)}  avg kills ${(kills / N).toFixed(1)}  avg rings ${(rings / N).toFixed(1)}  avg graze ${(graze / N).toFixed(1)}  avg best-chain ${(chains / N).toFixed(1)}`);
 if (wins < 190) { console.error(`FAIL: ${wins}/200 wins < 190 gate`); process.exit(1); }
 console.log('ALL PASS');

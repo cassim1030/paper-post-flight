@@ -22,11 +22,12 @@ and all) to deliver the last letter. Three towns, three bosses, a
 ### PC
 | Action | Keys |
 |---|---|
-| Climb (hold) / glide down (release) | `↑` / `W` / hold mouse |
+| Climb (hold) / glide down (release) / dive | `↑` / `W` / hold mouse · dive `↓` / `S` |
 | Throttle | `←` `→` (or `A` / `D`) |
 | Stamp shots | `SPACE` / `J` / mouse hold |
 | Ink bomb (clears enemy shots) | `X` / `K` |
 | Pause (Resume / Restart Level / Quit to Title) | `P` / `Esc` or ❚❚ button; auto-pauses when the tab loses focus; held climb/fire inputs survive pause/resume |
+| GAME OVER menu | `R` Restart Level · `C` / `Enter` Continue (checkpoint) · `T` Title, or tap the buttons |
 | Mute (music-box BGM + SFX; boss fights add a faster harmony layer, phase 2 adds echo/pulse) | `M` or the M:ON/OFF button |
 | Gamepad | stick / dpad — climb + throttle · `A`/`X` — fire · `B`/`Y` — bomb · `Start` — pause / confirm |
 | Language | `L` (or the EN/中文 button) |
@@ -75,23 +76,35 @@ and all) to deliver the last letter. Three towns, three bosses, a
   撿 P 膠囊強化火力（單發→雙發→三向＋僚機紙飛機），穿郵戳環與擦彈累積
   CHAIN 連鎖倍率。標題畫面可選簡單／普通／困難。
 
-### Respawn — no crash reset / 重生規則（絕不墜機回第一關）
-- **Falling to the bottom** just bounces you back up (hard impact costs
-  1 hull, with a brief invincibility window). The ceiling is a soft clamp.
-- **Hull empty** costs 1 of 3 lives and you **respawn in the same town** —
-  at the boss checkpoint if you had reached the boss — with hull refilled,
-  brief blinking invincibility, chain reset and −10% score. Boss entry
-  and boss-checkpoint respawns floor your shot at Lv2 + option planes
-  (no single-shot death spiral), and taking a hit never drops shot
-  level below Lv2.
-- **Lives out** shows a **CONTINUE?** prompt that keeps you in the current
-  town (lives refilled, −25% score). You only return to Level 1 by
-  choosing TITLE / starting a new run yourself.
-- 掉到底部只會反彈上升（重摔扣 1 耐久＋短暫無敵），天花板是軟上限。
-  耐久歸零扣 1 命（共 3 命）並在**本鎮重生**（已到 BOSS 就從 BOSS
-  檢查點），耐久補滿、閃爍無敵、連鎖歸零、分數 −10%。命用完出現
-  「繼續送件？」，留在本鎮續關（−25% 分數）；只有自己選回標題重開，
-  才會回到第一關。
+### Falling & GAME OVER / 掉落與 GAME OVER（顧問共識設計）
+- **Bottom warning zone**: a red gradient + hazard stripes mark the
+  floor, with a flashing **⚠ PULL UP!** indicator when you fly low.
+  **Hitting the bottom costs 1 HP** (hearts in the HUD), bounces you
+  back to ~40% screen height in 0.35s, grants 1.8s flashing
+  invincibility against ink/enemies, and clears nearby enemy bullets
+  — with **no wait or pause**, the world keeps scrolling. Fall damage
+  always applies (even while flashing), so holding down drains HP to
+  GAME OVER in ~6s and you can never skip a level by falling.
+- **HP 0 = GAME OVER** screen with three options, always in the
+  **current level** (dying on Level 2 never sends you back to
+  Level 1; there is no automatic in-level respawn):
+  - **RESTART LEVEL** `[R]` — back to this town's start; score/stats
+    return to what they were when you entered the level.
+  - **CONTINUE** `[C]` — checkpoint respawn (boss checkpoint if you
+    reached the boss, otherwise level start), hull refilled,
+    **−25% score**, limited to **3 continues per level** (HUD shows
+    `CONT ×n/3`; the button greys out when exhausted).
+  - **TITLE** `[T]` — back to the title screen.
+- 底部有紅色警戒區（紅色漸層＋斜紋＋低飛時閃爍「⚠ 拉起！」）。
+  **掉到底部扣 1 HP**，0.35 秒反彈回約 40% 螢幕高度，1.8 秒閃爍
+  無敵（對墨彈/敵人），並清除附近敵彈，全程**不停頓**、世界照常
+  捲動；掉落傷害必扣（閃爍中也扣），按住下降約 6 秒就 GAME OVER，
+  無法靠掉底跳關。
+- **HP 歸零 = GAME OVER** 選單，永遠留在**本關**（第 2 關死不會回
+  第 1 關，也沒有自動重生）：**重開本關** `[R]`（回本鎮起點，
+  分數/統計回到進關時）、**檢查點續關** `[C]`（BOSS 檢查點或關卡
+  起點重生，耐久補滿，**分數 −25%**，**每關限 3 次**，HUD 顯示
+  續關次數，用完按鈕灰化）、**回標題** `[T]`。
 
 ## Art / 美術
 - Style: 16-bit pixel art, derived from the approved concept image
@@ -123,9 +136,12 @@ and all) to deliver the last letter. Three towns, three bosses, a
   `sandbox="allow-scripts"` iframe; `index.html` at repo root serves
   GitHub Pages, `game/index.html` is the hand-in entry.
 - Balance is measured: `node tools/validate.mjs` autopilots 200 seeded
-  Normal runs (gate ≥190 wins). Latest: **200/200 wins, 1 respawn,
-  0 continues**, avg score 105,679 (`tools/validate-report.txt`) — the
-  boss-entry power floor removed the low-firepower wall.
+  Normal runs (gate ≥190 wins; the bot uses the same GAME OVER
+  Continue/Restart options as a player). Latest: **200/200 wins,
+  1 respawn, 1 continue, 0 restarts**, avg score 105,671
+  (`tools/validate-report.txt`). Fall/death mechanics are checked by
+  `node tools/test-mechanics.mjs` (hold-down GAME OVER timing, bounce,
+  continue limit, level-2 death stays level 2).
 - Play locally: `node serve.ts` → http://localhost:8080
   (or open `index.html`). Hand-in check: `MAKEFUN_OUTPUT_DIR=out node main.ts`.
 

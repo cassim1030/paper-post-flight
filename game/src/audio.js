@@ -51,6 +51,7 @@ export function playEvent(name) {
     case 'ring': tone(1318, 0.16, 'sine', 0.35); tone(1760, 0.22, 'sine', 0.3, null, 0.07); break;
     case 'graze': tone(2093, 0.08, 'sine', 0.16); break;
     case 'power': [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.16, 'square', 0.22, null, i * 0.07)); break;
+    case 'fall': tone(520, 0.32, 'sawtooth', 0.32, 110); tone(196, 0.3, 'triangle', 0.34, 523, 0.1); noise(0.18, 0.3, 900); break;
     case 'hurt': tone(320, 0.28, 'sawtooth', 0.4, 90); noise(0.2, 0.35, 1200); break;
     case 'bomb': noise(0.7, 0.8, 500); tone(90, 0.65, 'triangle', 0.7, 32); break;
     case 'warn': [0, 0.28, 0.56].forEach((d) => tone(392, 0.2, 'square', 0.3, null, d)); break;

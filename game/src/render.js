@@ -4,7 +4,7 @@
 // Phaser patterns applied without the engine: preload manifest, pixelArt
 // (image-rendering + round positions), parallax scroll factors, depth
 // ordering, tween-like easing on banners/panels.
-import { LEVELS, BOSS_CORE, chainMul, CHAIN_WINDOW, VIEW_W, VIEW_H } from './world.js';
+import { LEVELS, BOSS_CORE, chainMul, CHAIN_WINDOW, VIEW_W, VIEW_H, WARN_Y, MAX_CONTINUES } from './world.js';
 
 export const PAL = { hero: '#FAF0CA', brass: '#D4A373', mid: '#4A3222', ground: '#140F0C', accent: '#F77F00' };
 const SKIES = [
@@ -16,45 +16,47 @@ const SKIES = [
 export const STR = {
   en: {
     sub: 'The fox courier vs. the ink thieves', start: 'TAKE OFF',
-    how: ['HOLD ↑/W/mouse/touch — climb · RELEASE — glide down',
-          '←→ throttle · SPACE/J stamps · X/K bomb · P pause · M mute',
+    how: ['HOLD ▲/W/mouse/touch — climb · RELEASE glide · ▼/S dive',
+          '◀▶ throttle · SPACE/J stamps · X/K bomb · P pause · M mute',
           'Gamepad: stick/dpad fly · A/X fire · B/Y bomb · Start pause',
           'P capsules power up · stamp rings · graze ink for CHAIN',
-          'Shot down? Respawn in THIS town — never back to Lv1',
+          '⚠ Red zone: hitting the bottom = −1 HP + bounce back up',
+          'HP 0 = GAME OVER: Restart / Continue ×3 per level (−25%) / Title',
           'Beat all 3 town bosses — MISSION COMPLETE!'],
     score: 'SCORE', level: 'LEVEL', shot: 'SHOT', chain: 'CHAIN',
     warning: 'WARNING', warnSub: 'a huge ink signature approaches…',
     clear: 'MISSION COMPLETE!', next: 'NEXT TOWN ▶', win: 'ALL MAIL DELIVERED!',
     winSub: 'The last letter reached the lighthouse post office.',
-    over: 'RETURN TO SENDER…', overSub: 'The ink thieves got the mail this time.',
+    over: 'GAME OVER', overSub: 'Hull empty — the ink thieves got the mail this time.',
     again: 'FLY AGAIN', best: 'BEST', kills: 'Downed', rings: 'Rings',
     graze: 'Graze', maxChain: 'Max chain', paused: 'PAUSED', resume: 'RESUME ▶', restartLv: 'RESTART LEVEL', quitTitle: 'QUIT TO TITLE',
     fire: 'FIRE', bomb: 'BOMB', diff: ['EASY', 'NORMAL', 'HARD'],
     core: 'hit the glowing stamp-seal core ×2',
     respawn: 'BACK IN THE AIR!', respawnSub: 'respawned in this town — keep going',
-    cont: 'CONTINUE?', contSub: 'Keep flying THIS town — no return to Level 1',
-    contBtn: 'CONTINUE HERE ▶', toTitle: 'TITLE', lives: 'LIVES', newBest: '★ NEW BEST! ★',
+    contBtn: 'CONTINUE', contNone: 'CONTINUE — none left', toTitle: 'TITLE',
+    pullUp: '⚠ PULL UP! ⚠', contHud: 'CONT', newBest: '★ NEW BEST! ★',
   },
   zh: {
     sub: '狐狸郵差大戰偷信的墨水怪', start: '起飛送件',
-    how: ['按住 ↑/W/滑鼠/觸控 — 爬升 · 放開 — 滑翔下降',
-          '←→ 油門 · SPACE/J 射擊 · X/K 炸彈 · P 暫停 · M 靜音',
+    how: ['按住 ▲/W/滑鼠/觸控 — 爬升 · 放開滑翔 · ▼/S 俯衝',
+          '◀▶ 油門 · SPACE/J 射擊 · X/K 炸彈 · P 暫停 · M 靜音',
           '手把：搖桿/十字鍵飛行 · A/X 射擊 · B/Y 炸彈 · Start 暫停',
           '撿 P 膠囊強化 · 穿郵戳環 · 擦彈累積 CHAIN 連鎖',
-          '被擊落在本鎮重生（BOSS 檢查點），絕不回第一關',
+          '⚠ 紅色警戒區：掉到底部扣 1 HP 並反彈回空中',
+          'HP 歸零 GAME OVER：重開本關／檢查點續關（每關 3 次，−25%）／回標題',
           '擊敗三座郵鎮 BOSS — MISSION COMPLETE！'],
     score: '分數', level: '關卡', shot: '火力', chain: '連鎖',
     warning: 'WARNING 警告', warnSub: '巨大的墨水簽名正在接近…',
     clear: 'MISSION COMPLETE！', next: '前往下一鎮 ▶', win: '全部信件送達！',
     winSub: '最後一封信送到了燈塔郵局。',
-    over: '退回寄件人…', overSub: '這次信被墨水怪搶走了。',
+    over: 'GAME OVER', overSub: '耐久歸零，這次信被墨水怪搶走了。',
     again: '再飛一次', best: '最佳', kills: '擊墜', rings: '郵戳環',
     graze: '擦彈', maxChain: '最高連鎖', paused: '暫停', resume: '繼續 ▶', restartLv: '重開本關', quitTitle: '回標題',
     fire: '射擊', bomb: '炸彈', diff: ['簡單', '普通', '困難'],
     core: '打發光的郵戳核心 ×2 傷害',
     respawn: '重新出發！', respawnSub: '在本鎮重生，繼續送件',
-    cont: '繼續送件？', contSub: '留在本鎮繼續，絕不回第一關',
-    contBtn: '在本鎮繼續 ▶', toTitle: '回標題', lives: '生命', newBest: '★ 新紀錄！ ★',
+    contBtn: '檢查點續關', contNone: '續關次數已用完', toTitle: '回標題',
+    pullUp: '⚠ 拉起！⚠', contHud: '續關', newBest: '★ 新紀錄！ ★',
   },
 };
 
@@ -91,10 +93,11 @@ export const UI = {
   diff: [0, 1, 2].map((i) => ({ x: 330 + i * 104, y: 394, w: 96, h: 62 })),
   lang: { x: 856, y: 6, w: 92, h: 62 },
   confirm: { x: 350, y: 438, w: 260, h: 62 },
-  contConfirm: { x: 350, y: 330, w: 260, h: 62 },
+  goRestart: { x: 310, y: 272, w: 340, h: 62 },
+  goContinue: { x: 310, y: 342, w: 340, h: 62 },
+  goTitle: { x: 310, y: 412, w: 340, h: 62 },
   fire: { x: 878, y: 448, r: 48 },
   bomb: { x: 772, y: 474, r: 37 },
-  titleBtn: { x: 380, y: 402, w: 200, h: 62 },
   pauseBtn: { x: 876, y: 72, w: 72, h: 62 },
   muteBtn: { x: 796, y: 72, w: 72, h: 62 },
   resume: { x: 350, y: 248, w: 260, h: 62 },
@@ -130,13 +133,53 @@ function panel(ctx, x, y, w, h, alpha = 0.82) {
   ctx.beginPath(); ctx.roundRect(x, y, w, h, 18); ctx.fill(); ctx.stroke();
   ctx.restore();
 }
-function button(ctx, r, label, active = false, size = 24) {
+function button(ctx, r, label, active = false, size = 24, disabled = false) {
   ctx.save();
-  ctx.fillStyle = active ? PAL.accent : 'rgba(74,50,34,.92)';
-  ctx.strokeStyle = PAL.hero; ctx.lineWidth = 3;
+  ctx.fillStyle = disabled ? 'rgba(60,52,48,.85)' : active ? PAL.accent : 'rgba(74,50,34,.92)';
+  ctx.strokeStyle = disabled ? 'rgba(250,240,202,.35)' : PAL.hero; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 14); ctx.fill(); ctx.stroke();
   ctx.restore();
-  text(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1, size, active ? '#fff' : PAL.hero);
+  text(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1, size,
+    disabled ? 'rgba(250,240,202,.45)' : active ? '#fff' : PAL.hero);
+}
+
+// Bottom warning zone: red gradient + hazard stripes along the floor,
+// brightening/pulsing with a PULL UP indicator when the courier is low.
+// Drawn over the sky but under entities/HUD so it never hides gameplay.
+function drawBottomWarning(ctx, g, S, t) {
+  if (g.mode !== 'play') return;
+  const low = g.courier.y > WARN_Y - 60;
+  const pulse = low ? 0.5 + Math.sin(t * 10) * 0.5 : 0;
+  const grad = ctx.createLinearGradient(0, WARN_Y, 0, VIEW_H);
+  grad.addColorStop(0, 'rgba(230,57,70,0)');
+  grad.addColorStop(0.55, `rgba(230,57,70,${0.24 + pulse * 0.16})`);
+  grad.addColorStop(1, `rgba(180,20,35,${0.52 + pulse * 0.28})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, WARN_Y, VIEW_W, VIEW_H - WARN_Y);
+  // hazard stripes on the floor strip itself
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, VIEW_H - 34, VIEW_W, 34); ctx.clip();
+  ctx.fillStyle = 'rgba(20,15,12,.55)';
+  ctx.fillRect(0, VIEW_H - 34, VIEW_W, 34);
+  ctx.fillStyle = `rgba(230,57,70,${0.65 + pulse * 0.35})`;
+  for (let x = -40; x < VIEW_W + 40; x += 56) {
+    ctx.beginPath();
+    ctx.moveTo(x, VIEW_H); ctx.lineTo(x + 28, VIEW_H - 34);
+    ctx.lineTo(x + 52, VIEW_H - 34); ctx.lineTo(x + 24, VIEW_H);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  ctx.fillStyle = `rgba(255,90,90,${0.5 + pulse * 0.5})`;
+  ctx.fillRect(0, WARN_Y, VIEW_W, 3);
+  if (low && Math.floor(t * 4) % 4 !== 3) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(150,15,25,.88)';
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(g.courier.x - 92, g.courier.y - 96, 184, 44, 12);
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+    text(ctx, S.pullUp, g.courier.x, g.courier.y - 73, 25, '#ffffff');
+  }
 }
 
 function drawSky(ctx, g, t) {
@@ -329,8 +372,8 @@ function drawHud(ctx, g, ui, S) {
   const lv = LEVELS[g.levelIdx];
   text(ctx, `${S.level} ${lv.id} · ${ui.lang === 'zh' ? lv.nameZh : lv.nameEn}`, 18, 39, 14, PAL.brass, 'left');
   for (let i = 0; i < g.diff.hull; i++) heart(ctx, 318 + i * 26, 20, 1.1, i < g.hull);
-  sprite(ctx, 'hero', 322, 44, 34);
-  text(ctx, `×${Math.max(0, g.lives)}`, 344, 44, 16, PAL.hero, 'left');
+  text(ctx, `${S.contHud} ×${Math.max(0, g.continuesLeft)}/${MAX_CONTINUES}`, 318, 44, 15,
+    g.continuesLeft > 0 ? PAL.brass : '#ff8a8a', 'left');
   sprite(ctx, 'postbox', 402, 44, 16);
   text(ctx, `×${g.bombs}`, 416, 44, 16, PAL.hero, 'left');
   text(ctx, `${S.shot} Lv${g.shotLv}${g.option ? ' +OPT' : ''}`, 462, 44, 16, PAL.brass, 'left');
@@ -435,8 +478,8 @@ export function draw(ctx, g, ui) {
     text(ctx, 'PAPER POST', 480, 74, 74, PAL.hero);
     text(ctx, ui.lang === 'zh' ? '紙飛機郵差' : 'THE FOX COURIER', 480, 122, 26, PAL.accent);
     text(ctx, S.sub, 480, 152, 19, PAL.hero);
-    panel(ctx, 148, 240, 664, 148, 0.52);
-    S.how.forEach((line, i) => text(ctx, line, 480, 261 + i * 23, 17, PAL.hero));
+    panel(ctx, 128, 228, 704, 160, 0.52);
+    S.how.forEach((line, i) => text(ctx, line, 480, 247 + i * 22, 16.5, PAL.hero));
     const diffs = ['easy', 'normal', 'hard'];
     UI.diff.forEach((r, i) => button(ctx, r, S.diff[i], ui.difficulty === diffs[i], 20));
     button(ctx, UI.start, `✉ ${S.start}`, true, 28);
@@ -444,6 +487,7 @@ export function draw(ctx, g, ui) {
     if (ui.best > 0) text(ctx, `${S.best} ${ui.best.toLocaleString()}`, 18, 24, 16, PAL.brass, 'left');
   } else {
     drawSky(ctx, g, t);
+    drawBottomWarning(ctx, g, S, t);
     drawEntities(ctx, g, t);
     if (g.mode === 'play' && (g.warning > 0 || (g.boss && !g.boss.entered))) {
       // Boss entrance演出: the sunset dies down + vignette closes in
@@ -476,13 +520,24 @@ export function draw(ctx, g, ui) {
       }
       button(ctx, UI.confirm, g.mode === 'win' ? S.again : S.next, true, 25);
     } else if (g.mode === 'over') {
-      ctx.fillStyle = 'rgba(20,15,12,.5)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-      panel(ctx, 190, 104, 580, 410);
-      sprite(ctx, 'splat', 480, 172, 84);
-      text(ctx, S.over, 480, 238, 42, '#ffb3a0');
-      text(ctx, S.overSub, 480, 278, 18, PAL.hero);
-      statsLines(ctx, g, ui, S, 318);
-      button(ctx, UI.confirm, S.again, true, 25);
+      // GAME OVER menu (advisor consensus): Restart Level / Continue
+      // (checkpoint, limited, -25%) / Title — all in the current level.
+      ctx.fillStyle = 'rgba(20,15,12,.58)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      panel(ctx, 215, 30, 530, 462);
+      sprite(ctx, 'splat', 480, 88, 78);
+      text(ctx, S.over, 480, 152, 46, '#ff8a8a');
+      text(ctx, S.overSub, 480, 188, 17, PAL.hero);
+      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn}    ${S.score} ${g.score.toLocaleString()}`,
+        480, 220, 18, PAL.brass);
+      text(ctx, `${S.kills} ${g.kills}    ${S.rings} ${g.ringsGot}    ${S.graze} ${g.graze}    ${S.maxChain} ${g.bestChain}`,
+        480, 248, 16, PAL.hero);
+      button(ctx, UI.goRestart, `${S.restartLv}  [R]`, false, 23);
+      if (g.continuesLeft > 0) {
+        button(ctx, UI.goContinue, `${S.contBtn} ×${g.continuesLeft} (−25%)  [C]`, true, 23);
+      } else {
+        button(ctx, UI.goContinue, S.contNone, false, 23, true);
+      }
+      button(ctx, UI.goTitle, `${S.toTitle}  [T]`, false, 23);
     }
     if (g.levelBanner > 0 && g.mode === 'play' && !g.boss && g.warning <= 0 && g.respawnBanner <= 0) {
       // Level banner sits below the HUD strip (ends y58), never over it.
@@ -496,16 +551,6 @@ export function draw(ctx, g, ui) {
       panel(ctx, 260, 148, 440, 76, 0.5);
       text(ctx, S.respawn, 480, 174, 36, '#ffd166');
       text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${S.respawnSub}`, 480, 206, 17, PAL.hero);
-    }
-    if (g.mode === 'continue') {
-      ctx.fillStyle = 'rgba(20,15,12,.55)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-      panel(ctx, 210, 62, 540, 424);
-      sprite(ctx, 'hero', 480, 138, 140);
-      text(ctx, S.cont, 480, 214, 44, '#ffd166');
-      text(ctx, S.contSub, 480, 252, 19, PAL.hero);
-      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn}    ${S.score} ${g.score.toLocaleString()}`, 480, 286, 18, PAL.brass);
-      button(ctx, UI.contConfirm, S.contBtn, true, 25);
-      button(ctx, UI.titleBtn, S.toTitle, false, 19);
     }
     if (ui.paused) {
       ctx.fillStyle = 'rgba(20,15,12,.62)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);

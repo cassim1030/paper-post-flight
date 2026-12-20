@@ -8,6 +8,17 @@ export const VIEW_H = 540;
 // Chain window: 4.0s (was 2.6s — retest found it stingy; graze/kill/core
 // hits refresh it, HUD bar reads the same constant).
 export const CHAIN_WINDOW = 4.0;
+// Advisor-consensus fall/death design (option C, 4/4):
+// fall to the bottom = -1 HP, bounce to 40% screen height in 0.35s,
+// 1.8s flashing invincibility vs ink, nearby enemy bullets cleared,
+// no wait/pause. HP 0 = GAME OVER menu (Restart Level / Continue
+// checkpoint x3 per level at -25% score / Title); no auto-respawn.
+export const BOTTOM_Y = VIEW_H - 64;      // 476: fall trigger line
+export const BOUNCE_Y = VIEW_H * 0.4;     // 216: bounce apex target
+export const BOUNCE_TIME = 0.35;
+export const FALL_INVULN = 1.8;
+export const WARN_Y = 400;                // bottom warning zone top
+export const MAX_CONTINUES = 3;           // per level (attempt)
 
 export const DIFFS = {
   easy:   { hull: 7, foeHp: 0.75, bossHp: 0.8,  shotSpeed: 0.8,  waveGap: 1.25, scoreMul: 0.8 },
@@ -61,12 +72,13 @@ function mulberry(seed) {
 export function createGame(seed = 1, difficulty = 'normal') {
   const g = {
     seed, difficulty, diff: DIFFS[difficulty] || DIFFS.normal,
-    mode: 'title', // title | play | clear | win | over
+    mode: 'title', // title | play | clear | win | over (GAME OVER menu)
     levelIdx: 0, time: 0, scroll: 0, dist: 0,
     score: 0, kills: 0, ringsGot: 0, graze: 0,
     chain: 0, chainTimer: 0, bestChain: 0,
-    hull: 5, lives: 3, respawns: 0, continues: 0, respawnBanner: 0, bombs: 3, shotLv: 1, option: false,
-    courier: { x: 185, y: 270, vy: 0, invuln: 0, fireCd: 0, bombCd: 0 },
+    hull: 5, respawns: 0, continues: 0, continuesLeft: MAX_CONTINUES, restarts: 0,
+    levelStartScore: 0, levelStartStats: null, respawnBanner: 0, bombs: 3, shotLv: 1, option: false,
+    courier: { x: 185, y: 270, vy: 0, invuln: 0, fireCd: 0, bombCd: 0, bounceT: 0, bounceFrom: 0 },
     speed: 215, // px/s scroll (throttle)
     foes: [], bullets: [], eshots: [], rings: [], capsules: [], fx: [],
     boss: null, warning: 0, bossSpawned: false,
@@ -82,18 +94,24 @@ export function startRun(g) {
   const fresh = createGame(g.seed, g.difficulty);
   Object.assign(g, fresh);
   g.hull = g.diff.hull;
+  g.levelStartStats = { kills: 0, ringsGot: 0, graze: 0, bestChain: 0 };
   g.levelBanner = 2.4;
   g.mode = 'play';
   return g;
 }
 
+function snapshotLevelStart(g) {
+  g.levelStartScore = g.score;
+  g.levelStartStats = { kills: g.kills, ringsGot: g.ringsGot, graze: g.graze, bestChain: g.bestChain };
+}
 function nextLevel(g) {
   g.levelIdx++;
+  g.continuesLeft = MAX_CONTINUES; // fresh 3 continues for the new town
+  snapshotLevelStart(g);
   g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
   g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
   g.boss = null; g.bossSpawned = false; g.warning = 0;
   g.hull = Math.min(g.diff.hull, g.hull + 2);
-  g.lives = Math.min(3, g.lives + 1);
   g.bombs = Math.min(5, g.bombs + 1);
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.2;
   g.levelBanner = 2.4;
@@ -230,16 +248,34 @@ function hurt(g) {
   if (g.hull <= 0) die(g);
 }
 
-// NO crash-to-level-1: hull zero costs a life and respawns at the current
-// level start (or the boss checkpoint if the boss was reached), with a
-// score/chain penalty. Lives out -> continue prompt, still same level.
+// HP zero = GAME OVER menu, in THIS level. No auto-respawn, no lives:
+// the player chooses Restart Level (level start, score back to the
+// level-entry snapshot), Continue (checkpoint respawn, max 3 per
+// level, -25% score) or Title. Death on level 2 never returns to Lv1.
 function die(g) {
-  g.lives--;
-  g.score = Math.floor(g.score * 0.9);
   g.chain = 0; g.chainTimer = 0;
-  g.events.push('down');
-  if (g.lives <= 0) { g.mode = 'continue'; g.events.push('continue'); return; }
-  respawn(g);
+  g.courier.bounceT = 0;
+  g.mode = 'over';
+  g.events.push('over');
+}
+// Falling to the bottom always costs 1 HP — even while flashing from a
+// previous fall (the 1.8s invincibility protects against ink/enemies,
+// not the ground), so holding down drains HP to GAME OVER in seconds
+// and bottom-skimming can never skip a level. The bounce is a fixed
+// 0.35s ease-out back to 40% screen height; the world keeps scrolling
+// and firing throughout (no wait/pause), nearby ink is cleared.
+function fallToBottom(g) {
+  const c = g.courier;
+  c.y = BOTTOM_Y;
+  g.hull--;
+  g.shake = Math.max(g.shake, 0.35);
+  burst(g, c.x, c.y, 'boom', 0.9);
+  g.eshots = g.eshots.filter((s) => Math.hypot(s.x - c.x, s.y - c.y) > 230);
+  g.events.push('fall');
+  if (g.hull <= 0) { die(g); return; }
+  c.invuln = FALL_INVULN;
+  c.bounceT = BOUNCE_TIME;
+  c.bounceFrom = BOTTOM_Y;
 }
 export function respawn(g) {
   const atBoss = g.bossSpawned || g.warning > 0 || g.dist >= LEVELS[g.levelIdx].len;
@@ -247,7 +283,7 @@ export function respawn(g) {
   g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
   g.hull = g.diff.hull;
   g.bombs = Math.max(g.bombs, 2);
-  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 2.5;
+  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 2.5; g.courier.bounceT = 0;
   g.boss = null;
   if (atBoss) {
     g.dist = LEVELS[g.levelIdx].len; g.bossSpawned = true; g.warning = 1.4;
@@ -260,10 +296,15 @@ export function respawn(g) {
   g.mode = 'play';
   g.events.push('respawn');
 }
+// Continue = checkpoint respawn in the SAME level, limited to
+// MAX_CONTINUES per level attempt, -25% score. Returns false (menu
+// option disabled) once the level's continues are exhausted.
 export function continueGame(g) {
-  g.lives = 3; g.continues++;
+  if (g.continuesLeft <= 0) return false;
+  g.continuesLeft--; g.continues++;
   g.score = Math.floor(g.score * 0.75);
   respawn(g);
+  return true;
 }
 export function hurtCourier(g) { hurt(g); }
 
@@ -291,14 +332,15 @@ function fireStamps(g) {
   g.events.push('shoot');
 }
 
-// input: {climb, throttle:-1|0|1, fire, bomb, confirm}
+// input: {climb, down, throttle:-1|0|1, fire, bomb, confirm, restart}
 export function step(g, input, dt) {
   if (g.mode === 'clear') {
     if (input.confirm) nextLevel(g);
     return;
   }
-  if (g.mode === 'continue') {
-    if (input.confirm) continueGame(g);
+  if (g.mode === 'over') { // GAME OVER menu: restart / continue
+    if (input.restart) restartLevel(g);
+    else if (input.confirm) continueGame(g); // no-op when exhausted
     return;
   }
   if (g.mode !== 'play') return;
@@ -311,16 +353,26 @@ export function step(g, input, dt) {
   g.shake = Math.max(0, g.shake - dt);
   if (g.chainTimer > 0) { g.chainTimer -= dt; if (g.chainTimer <= 0) g.chain = 0; }
 
-  // --- courier flight: hold to climb, release to glide down ---
-  c.vy += (input.climb ? -980 : 760) * dt;
-  c.vy = clamp(c.vy, -330, 330);
-  c.y = clamp(c.y + c.vy * dt, 56, VIEW_H - 64);
-  if (c.y <= 56) c.vy = Math.max(c.vy, 46); // soft ceiling, no crash
-  if (c.y >= VIEW_H - 64) { // falling = bounce back up + hull damage, never a crash reset
-    const hard = c.vy > 235;
-    c.vy = -275;
-    if (hard) hurt(g);
-    if (g.mode !== 'play') return;
+  // --- courier flight: hold to climb, release to glide, down = dive ---
+  if (c.bounceT > 0) {
+    // Fall bounce: 0.35s ease-out from the bottom to 40% screen height.
+    // Flight input is overridden for the bounce only; scrolling, firing
+    // and enemies continue (no wait/pause).
+    c.bounceT -= dt;
+    const p = 1 - Math.max(0, c.bounceT) / BOUNCE_TIME;
+    const ease = 1 - Math.pow(1 - p, 3);
+    c.y = c.bounceFrom + (BOUNCE_Y - c.bounceFrom) * ease;
+    c.vy = clamp(-(c.bounceFrom - BOUNCE_Y) * 3 * Math.pow(1 - p, 2) / BOUNCE_TIME, -330, 330);
+    if (c.bounceT <= 0) { c.y = BOUNCE_Y; c.vy = -110; }
+  } else {
+    c.vy += (input.climb ? -980 : input.down ? 1250 : 760) * dt;
+    c.vy = clamp(c.vy, -330, 330);
+    c.y = clamp(c.y + c.vy * dt, 56, BOTTOM_Y);
+    if (c.y <= 56) c.vy = Math.max(c.vy, 46); // soft ceiling, no crash
+    if (c.y >= BOTTOM_Y) { // hit the bottom: -1 HP + bounce (or GAME OVER)
+      fallToBottom(g);
+      if (g.mode !== 'play') return;
+    }
   }
   g.speed = clamp(g.speed + (input.throttle || 0) * 260 * dt, 140, 330);
   c.x = 150 + (g.speed - 140) / 190 * 90;
@@ -526,14 +578,21 @@ function damageBoss(g, dmg, onCore) {
   }
 }
 
-// Pause-menu "restart level": back to THIS town's start, lives kept.
+// "Restart Level" (pause menu or GAME OVER): back to THIS town's start
+// — never another level. Score/stats return to the level-entry
+// snapshot (no farming by dying), and the fresh attempt gets its own
+// MAX_CONTINUES continues.
 export function restartLevel(g) {
+  g.restarts++;
   g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
   g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
   g.boss = null; g.bossSpawned = false; g.warning = 0;
   g.hull = g.diff.hull; g.bombs = Math.max(g.bombs, 2);
+  g.continuesLeft = MAX_CONTINUES;
+  g.score = g.levelStartScore;
+  if (g.levelStartStats) Object.assign(g, g.levelStartStats);
   g.chain = 0; g.chainTimer = 0;
-  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.5;
+  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.5; g.courier.bounceT = 0;
   g.respawnBanner = 0; g.levelBanner = 2.4;
   g.mode = 'play';
   g.events.push('respawn');

@@ -12,6 +12,17 @@ const VIEW_H = 540;
 // Chain window: 4.0s (was 2.6s — retest found it stingy; graze/kill/core
 // hits refresh it, HUD bar reads the same constant).
 const CHAIN_WINDOW = 4.0;
+// Advisor-consensus fall/death design (option C, 4/4):
+// fall to the bottom = -1 HP, bounce to 40% screen height in 0.35s,
+// 1.8s flashing invincibility vs ink, nearby enemy bullets cleared,
+// no wait/pause. HP 0 = GAME OVER menu (Restart Level / Continue
+// checkpoint x3 per level at -25% score / Title); no auto-respawn.
+const BOTTOM_Y = VIEW_H - 64;      // 476: fall trigger line
+const BOUNCE_Y = VIEW_H * 0.4;     // 216: bounce apex target
+const BOUNCE_TIME = 0.35;
+const FALL_INVULN = 1.8;
+const WARN_Y = 400;                // bottom warning zone top
+const MAX_CONTINUES = 3;           // per level (attempt)
 
 const DIFFS = {
   easy:   { hull: 7, foeHp: 0.75, bossHp: 0.8,  shotSpeed: 0.8,  waveGap: 1.25, scoreMul: 0.8 },
@@ -65,12 +76,13 @@ function mulberry(seed) {
 function createGame(seed = 1, difficulty = 'normal') {
   const g = {
     seed, difficulty, diff: DIFFS[difficulty] || DIFFS.normal,
-    mode: 'title', // title | play | clear | win | over
+    mode: 'title', // title | play | clear | win | over (GAME OVER menu)
     levelIdx: 0, time: 0, scroll: 0, dist: 0,
     score: 0, kills: 0, ringsGot: 0, graze: 0,
     chain: 0, chainTimer: 0, bestChain: 0,
-    hull: 5, lives: 3, respawns: 0, continues: 0, respawnBanner: 0, bombs: 3, shotLv: 1, option: false,
-    courier: { x: 185, y: 270, vy: 0, invuln: 0, fireCd: 0, bombCd: 0 },
+    hull: 5, respawns: 0, continues: 0, continuesLeft: MAX_CONTINUES, restarts: 0,
+    levelStartScore: 0, levelStartStats: null, respawnBanner: 0, bombs: 3, shotLv: 1, option: false,
+    courier: { x: 185, y: 270, vy: 0, invuln: 0, fireCd: 0, bombCd: 0, bounceT: 0, bounceFrom: 0 },
     speed: 215, // px/s scroll (throttle)
     foes: [], bullets: [], eshots: [], rings: [], capsules: [], fx: [],
     boss: null, warning: 0, bossSpawned: false,
@@ -86,18 +98,24 @@ function startRun(g) {
   const fresh = createGame(g.seed, g.difficulty);
   Object.assign(g, fresh);
   g.hull = g.diff.hull;
+  g.levelStartStats = { kills: 0, ringsGot: 0, graze: 0, bestChain: 0 };
   g.levelBanner = 2.4;
   g.mode = 'play';
   return g;
 }
 
+function snapshotLevelStart(g) {
+  g.levelStartScore = g.score;
+  g.levelStartStats = { kills: g.kills, ringsGot: g.ringsGot, graze: g.graze, bestChain: g.bestChain };
+}
 function nextLevel(g) {
   g.levelIdx++;
+  g.continuesLeft = MAX_CONTINUES; // fresh 3 continues for the new town
+  snapshotLevelStart(g);
   g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
   g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
   g.boss = null; g.bossSpawned = false; g.warning = 0;
   g.hull = Math.min(g.diff.hull, g.hull + 2);
-  g.lives = Math.min(3, g.lives + 1);
   g.bombs = Math.min(5, g.bombs + 1);
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.2;
   g.levelBanner = 2.4;
@@ -234,16 +252,34 @@ function hurt(g) {
   if (g.hull <= 0) die(g);
 }
 
-// NO crash-to-level-1: hull zero costs a life and respawns at the current
-// level start (or the boss checkpoint if the boss was reached), with a
-// score/chain penalty. Lives out -> continue prompt, still same level.
+// HP zero = GAME OVER menu, in THIS level. No auto-respawn, no lives:
+// the player chooses Restart Level (level start, score back to the
+// level-entry snapshot), Continue (checkpoint respawn, max 3 per
+// level, -25% score) or Title. Death on level 2 never returns to Lv1.
 function die(g) {
-  g.lives--;
-  g.score = Math.floor(g.score * 0.9);
   g.chain = 0; g.chainTimer = 0;
-  g.events.push('down');
-  if (g.lives <= 0) { g.mode = 'continue'; g.events.push('continue'); return; }
-  respawn(g);
+  g.courier.bounceT = 0;
+  g.mode = 'over';
+  g.events.push('over');
+}
+// Falling to the bottom always costs 1 HP — even while flashing from a
+// previous fall (the 1.8s invincibility protects against ink/enemies,
+// not the ground), so holding down drains HP to GAME OVER in seconds
+// and bottom-skimming can never skip a level. The bounce is a fixed
+// 0.35s ease-out back to 40% screen height; the world keeps scrolling
+// and firing throughout (no wait/pause), nearby ink is cleared.
+function fallToBottom(g) {
+  const c = g.courier;
+  c.y = BOTTOM_Y;
+  g.hull--;
+  g.shake = Math.max(g.shake, 0.35);
+  burst(g, c.x, c.y, 'boom', 0.9);
+  g.eshots = g.eshots.filter((s) => Math.hypot(s.x - c.x, s.y - c.y) > 230);
+  g.events.push('fall');
+  if (g.hull <= 0) { die(g); return; }
+  c.invuln = FALL_INVULN;
+  c.bounceT = BOUNCE_TIME;
+  c.bounceFrom = BOTTOM_Y;
 }
 function respawn(g) {
   const atBoss = g.bossSpawned || g.warning > 0 || g.dist >= LEVELS[g.levelIdx].len;
@@ -251,7 +287,7 @@ function respawn(g) {
   g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
   g.hull = g.diff.hull;
   g.bombs = Math.max(g.bombs, 2);
-  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 2.5;
+  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 2.5; g.courier.bounceT = 0;
   g.boss = null;
   if (atBoss) {
     g.dist = LEVELS[g.levelIdx].len; g.bossSpawned = true; g.warning = 1.4;
@@ -264,10 +300,15 @@ function respawn(g) {
   g.mode = 'play';
   g.events.push('respawn');
 }
+// Continue = checkpoint respawn in the SAME level, limited to
+// MAX_CONTINUES per level attempt, -25% score. Returns false (menu
+// option disabled) once the level's continues are exhausted.
 function continueGame(g) {
-  g.lives = 3; g.continues++;
+  if (g.continuesLeft <= 0) return false;
+  g.continuesLeft--; g.continues++;
   g.score = Math.floor(g.score * 0.75);
   respawn(g);
+  return true;
 }
 function hurtCourier(g) { hurt(g); }
 
@@ -295,14 +336,15 @@ function fireStamps(g) {
   g.events.push('shoot');
 }
 
-// input: {climb, throttle:-1|0|1, fire, bomb, confirm}
+// input: {climb, down, throttle:-1|0|1, fire, bomb, confirm, restart}
 function step(g, input, dt) {
   if (g.mode === 'clear') {
     if (input.confirm) nextLevel(g);
     return;
   }
-  if (g.mode === 'continue') {
-    if (input.confirm) continueGame(g);
+  if (g.mode === 'over') { // GAME OVER menu: restart / continue
+    if (input.restart) restartLevel(g);
+    else if (input.confirm) continueGame(g); // no-op when exhausted
     return;
   }
   if (g.mode !== 'play') return;
@@ -315,16 +357,26 @@ function step(g, input, dt) {
   g.shake = Math.max(0, g.shake - dt);
   if (g.chainTimer > 0) { g.chainTimer -= dt; if (g.chainTimer <= 0) g.chain = 0; }
 
-  // --- courier flight: hold to climb, release to glide down ---
-  c.vy += (input.climb ? -980 : 760) * dt;
-  c.vy = clamp(c.vy, -330, 330);
-  c.y = clamp(c.y + c.vy * dt, 56, VIEW_H - 64);
-  if (c.y <= 56) c.vy = Math.max(c.vy, 46); // soft ceiling, no crash
-  if (c.y >= VIEW_H - 64) { // falling = bounce back up + hull damage, never a crash reset
-    const hard = c.vy > 235;
-    c.vy = -275;
-    if (hard) hurt(g);
-    if (g.mode !== 'play') return;
+  // --- courier flight: hold to climb, release to glide, down = dive ---
+  if (c.bounceT > 0) {
+    // Fall bounce: 0.35s ease-out from the bottom to 40% screen height.
+    // Flight input is overridden for the bounce only; scrolling, firing
+    // and enemies continue (no wait/pause).
+    c.bounceT -= dt;
+    const p = 1 - Math.max(0, c.bounceT) / BOUNCE_TIME;
+    const ease = 1 - Math.pow(1 - p, 3);
+    c.y = c.bounceFrom + (BOUNCE_Y - c.bounceFrom) * ease;
+    c.vy = clamp(-(c.bounceFrom - BOUNCE_Y) * 3 * Math.pow(1 - p, 2) / BOUNCE_TIME, -330, 330);
+    if (c.bounceT <= 0) { c.y = BOUNCE_Y; c.vy = -110; }
+  } else {
+    c.vy += (input.climb ? -980 : input.down ? 1250 : 760) * dt;
+    c.vy = clamp(c.vy, -330, 330);
+    c.y = clamp(c.y + c.vy * dt, 56, BOTTOM_Y);
+    if (c.y <= 56) c.vy = Math.max(c.vy, 46); // soft ceiling, no crash
+    if (c.y >= BOTTOM_Y) { // hit the bottom: -1 HP + bounce (or GAME OVER)
+      fallToBottom(g);
+      if (g.mode !== 'play') return;
+    }
   }
   g.speed = clamp(g.speed + (input.throttle || 0) * 260 * dt, 140, 330);
   c.x = 150 + (g.speed - 140) / 190 * 90;
@@ -530,14 +582,21 @@ function damageBoss(g, dmg, onCore) {
   }
 }
 
-// Pause-menu "restart level": back to THIS town's start, lives kept.
+// "Restart Level" (pause menu or GAME OVER): back to THIS town's start
+// — never another level. Score/stats return to the level-entry
+// snapshot (no farming by dying), and the fresh attempt gets its own
+// MAX_CONTINUES continues.
 function restartLevel(g) {
+  g.restarts++;
   g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
   g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
   g.boss = null; g.bossSpawned = false; g.warning = 0;
   g.hull = g.diff.hull; g.bombs = Math.max(g.bombs, 2);
+  g.continuesLeft = MAX_CONTINUES;
+  g.score = g.levelStartScore;
+  if (g.levelStartStats) Object.assign(g, g.levelStartStats);
   g.chain = 0; g.chainTimer = 0;
-  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.5;
+  g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.5; g.courier.bounceT = 0;
   g.respawnBanner = 0; g.levelBanner = 2.4;
   g.mode = 'play';
   g.events.push('respawn');
@@ -598,6 +657,7 @@ function playEvent(name) {
     case 'ring': tone(1318, 0.16, 'sine', 0.35); tone(1760, 0.22, 'sine', 0.3, null, 0.07); break;
     case 'graze': tone(2093, 0.08, 'sine', 0.16); break;
     case 'power': [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.16, 'square', 0.22, null, i * 0.07)); break;
+    case 'fall': tone(520, 0.32, 'sawtooth', 0.32, 110); tone(196, 0.3, 'triangle', 0.34, 523, 0.1); noise(0.18, 0.3, 900); break;
     case 'hurt': tone(320, 0.28, 'sawtooth', 0.4, 90); noise(0.2, 0.35, 1200); break;
     case 'bomb': noise(0.7, 0.8, 500); tone(90, 0.65, 'triangle', 0.7, 32); break;
     case 'warn': [0, 0.28, 0.56].forEach((d) => tone(392, 0.2, 'square', 0.3, null, d)); break;
@@ -665,45 +725,47 @@ const SKIES = [
 const STR = {
   en: {
     sub: 'The fox courier vs. the ink thieves', start: 'TAKE OFF',
-    how: ['HOLD ↑/W/mouse/touch — climb · RELEASE — glide down',
-          '←→ throttle · SPACE/J stamps · X/K bomb · P pause · M mute',
+    how: ['HOLD ▲/W/mouse/touch — climb · RELEASE glide · ▼/S dive',
+          '◀▶ throttle · SPACE/J stamps · X/K bomb · P pause · M mute',
           'Gamepad: stick/dpad fly · A/X fire · B/Y bomb · Start pause',
           'P capsules power up · stamp rings · graze ink for CHAIN',
-          'Shot down? Respawn in THIS town — never back to Lv1',
+          '⚠ Red zone: hitting the bottom = −1 HP + bounce back up',
+          'HP 0 = GAME OVER: Restart / Continue ×3 per level (−25%) / Title',
           'Beat all 3 town bosses — MISSION COMPLETE!'],
     score: 'SCORE', level: 'LEVEL', shot: 'SHOT', chain: 'CHAIN',
     warning: 'WARNING', warnSub: 'a huge ink signature approaches…',
     clear: 'MISSION COMPLETE!', next: 'NEXT TOWN ▶', win: 'ALL MAIL DELIVERED!',
     winSub: 'The last letter reached the lighthouse post office.',
-    over: 'RETURN TO SENDER…', overSub: 'The ink thieves got the mail this time.',
+    over: 'GAME OVER', overSub: 'Hull empty — the ink thieves got the mail this time.',
     again: 'FLY AGAIN', best: 'BEST', kills: 'Downed', rings: 'Rings',
     graze: 'Graze', maxChain: 'Max chain', paused: 'PAUSED', resume: 'RESUME ▶', restartLv: 'RESTART LEVEL', quitTitle: 'QUIT TO TITLE',
     fire: 'FIRE', bomb: 'BOMB', diff: ['EASY', 'NORMAL', 'HARD'],
     core: 'hit the glowing stamp-seal core ×2',
     respawn: 'BACK IN THE AIR!', respawnSub: 'respawned in this town — keep going',
-    cont: 'CONTINUE?', contSub: 'Keep flying THIS town — no return to Level 1',
-    contBtn: 'CONTINUE HERE ▶', toTitle: 'TITLE', lives: 'LIVES', newBest: '★ NEW BEST! ★',
+    contBtn: 'CONTINUE', contNone: 'CONTINUE — none left', toTitle: 'TITLE',
+    pullUp: '⚠ PULL UP! ⚠', contHud: 'CONT', newBest: '★ NEW BEST! ★',
   },
   zh: {
     sub: '狐狸郵差大戰偷信的墨水怪', start: '起飛送件',
-    how: ['按住 ↑/W/滑鼠/觸控 — 爬升 · 放開 — 滑翔下降',
-          '←→ 油門 · SPACE/J 射擊 · X/K 炸彈 · P 暫停 · M 靜音',
+    how: ['按住 ▲/W/滑鼠/觸控 — 爬升 · 放開滑翔 · ▼/S 俯衝',
+          '◀▶ 油門 · SPACE/J 射擊 · X/K 炸彈 · P 暫停 · M 靜音',
           '手把：搖桿/十字鍵飛行 · A/X 射擊 · B/Y 炸彈 · Start 暫停',
           '撿 P 膠囊強化 · 穿郵戳環 · 擦彈累積 CHAIN 連鎖',
-          '被擊落在本鎮重生（BOSS 檢查點），絕不回第一關',
+          '⚠ 紅色警戒區：掉到底部扣 1 HP 並反彈回空中',
+          'HP 歸零 GAME OVER：重開本關／檢查點續關（每關 3 次，−25%）／回標題',
           '擊敗三座郵鎮 BOSS — MISSION COMPLETE！'],
     score: '分數', level: '關卡', shot: '火力', chain: '連鎖',
     warning: 'WARNING 警告', warnSub: '巨大的墨水簽名正在接近…',
     clear: 'MISSION COMPLETE！', next: '前往下一鎮 ▶', win: '全部信件送達！',
     winSub: '最後一封信送到了燈塔郵局。',
-    over: '退回寄件人…', overSub: '這次信被墨水怪搶走了。',
+    over: 'GAME OVER', overSub: '耐久歸零，這次信被墨水怪搶走了。',
     again: '再飛一次', best: '最佳', kills: '擊墜', rings: '郵戳環',
     graze: '擦彈', maxChain: '最高連鎖', paused: '暫停', resume: '繼續 ▶', restartLv: '重開本關', quitTitle: '回標題',
     fire: '射擊', bomb: '炸彈', diff: ['簡單', '普通', '困難'],
     core: '打發光的郵戳核心 ×2 傷害',
     respawn: '重新出發！', respawnSub: '在本鎮重生，繼續送件',
-    cont: '繼續送件？', contSub: '留在本鎮繼續，絕不回第一關',
-    contBtn: '在本鎮繼續 ▶', toTitle: '回標題', lives: '生命', newBest: '★ 新紀錄！ ★',
+    contBtn: '檢查點續關', contNone: '續關次數已用完', toTitle: '回標題',
+    pullUp: '⚠ 拉起！⚠', contHud: '續關', newBest: '★ 新紀錄！ ★',
   },
 };
 
@@ -740,10 +802,11 @@ const UI = {
   diff: [0, 1, 2].map((i) => ({ x: 330 + i * 104, y: 394, w: 96, h: 62 })),
   lang: { x: 856, y: 6, w: 92, h: 62 },
   confirm: { x: 350, y: 438, w: 260, h: 62 },
-  contConfirm: { x: 350, y: 330, w: 260, h: 62 },
+  goRestart: { x: 310, y: 272, w: 340, h: 62 },
+  goContinue: { x: 310, y: 342, w: 340, h: 62 },
+  goTitle: { x: 310, y: 412, w: 340, h: 62 },
   fire: { x: 878, y: 448, r: 48 },
   bomb: { x: 772, y: 474, r: 37 },
-  titleBtn: { x: 380, y: 402, w: 200, h: 62 },
   pauseBtn: { x: 876, y: 72, w: 72, h: 62 },
   muteBtn: { x: 796, y: 72, w: 72, h: 62 },
   resume: { x: 350, y: 248, w: 260, h: 62 },
@@ -779,13 +842,53 @@ function panel(ctx, x, y, w, h, alpha = 0.82) {
   ctx.beginPath(); ctx.roundRect(x, y, w, h, 18); ctx.fill(); ctx.stroke();
   ctx.restore();
 }
-function button(ctx, r, label, active = false, size = 24) {
+function button(ctx, r, label, active = false, size = 24, disabled = false) {
   ctx.save();
-  ctx.fillStyle = active ? PAL.accent : 'rgba(74,50,34,.92)';
-  ctx.strokeStyle = PAL.hero; ctx.lineWidth = 3;
+  ctx.fillStyle = disabled ? 'rgba(60,52,48,.85)' : active ? PAL.accent : 'rgba(74,50,34,.92)';
+  ctx.strokeStyle = disabled ? 'rgba(250,240,202,.35)' : PAL.hero; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 14); ctx.fill(); ctx.stroke();
   ctx.restore();
-  text(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1, size, active ? '#fff' : PAL.hero);
+  text(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1, size,
+    disabled ? 'rgba(250,240,202,.45)' : active ? '#fff' : PAL.hero);
+}
+
+// Bottom warning zone: red gradient + hazard stripes along the floor,
+// brightening/pulsing with a PULL UP indicator when the courier is low.
+// Drawn over the sky but under entities/HUD so it never hides gameplay.
+function drawBottomWarning(ctx, g, S, t) {
+  if (g.mode !== 'play') return;
+  const low = g.courier.y > WARN_Y - 60;
+  const pulse = low ? 0.5 + Math.sin(t * 10) * 0.5 : 0;
+  const grad = ctx.createLinearGradient(0, WARN_Y, 0, VIEW_H);
+  grad.addColorStop(0, 'rgba(230,57,70,0)');
+  grad.addColorStop(0.55, `rgba(230,57,70,${0.24 + pulse * 0.16})`);
+  grad.addColorStop(1, `rgba(180,20,35,${0.52 + pulse * 0.28})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, WARN_Y, VIEW_W, VIEW_H - WARN_Y);
+  // hazard stripes on the floor strip itself
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, VIEW_H - 34, VIEW_W, 34); ctx.clip();
+  ctx.fillStyle = 'rgba(20,15,12,.55)';
+  ctx.fillRect(0, VIEW_H - 34, VIEW_W, 34);
+  ctx.fillStyle = `rgba(230,57,70,${0.65 + pulse * 0.35})`;
+  for (let x = -40; x < VIEW_W + 40; x += 56) {
+    ctx.beginPath();
+    ctx.moveTo(x, VIEW_H); ctx.lineTo(x + 28, VIEW_H - 34);
+    ctx.lineTo(x + 52, VIEW_H - 34); ctx.lineTo(x + 24, VIEW_H);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  ctx.fillStyle = `rgba(255,90,90,${0.5 + pulse * 0.5})`;
+  ctx.fillRect(0, WARN_Y, VIEW_W, 3);
+  if (low && Math.floor(t * 4) % 4 !== 3) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(150,15,25,.88)';
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(g.courier.x - 92, g.courier.y - 96, 184, 44, 12);
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+    text(ctx, S.pullUp, g.courier.x, g.courier.y - 73, 25, '#ffffff');
+  }
 }
 
 function drawSky(ctx, g, t) {
@@ -978,8 +1081,8 @@ function drawHud(ctx, g, ui, S) {
   const lv = LEVELS[g.levelIdx];
   text(ctx, `${S.level} ${lv.id} · ${ui.lang === 'zh' ? lv.nameZh : lv.nameEn}`, 18, 39, 14, PAL.brass, 'left');
   for (let i = 0; i < g.diff.hull; i++) heart(ctx, 318 + i * 26, 20, 1.1, i < g.hull);
-  sprite(ctx, 'hero', 322, 44, 34);
-  text(ctx, `×${Math.max(0, g.lives)}`, 344, 44, 16, PAL.hero, 'left');
+  text(ctx, `${S.contHud} ×${Math.max(0, g.continuesLeft)}/${MAX_CONTINUES}`, 318, 44, 15,
+    g.continuesLeft > 0 ? PAL.brass : '#ff8a8a', 'left');
   sprite(ctx, 'postbox', 402, 44, 16);
   text(ctx, `×${g.bombs}`, 416, 44, 16, PAL.hero, 'left');
   text(ctx, `${S.shot} Lv${g.shotLv}${g.option ? ' +OPT' : ''}`, 462, 44, 16, PAL.brass, 'left');
@@ -1084,8 +1187,8 @@ function draw(ctx, g, ui) {
     text(ctx, 'PAPER POST', 480, 74, 74, PAL.hero);
     text(ctx, ui.lang === 'zh' ? '紙飛機郵差' : 'THE FOX COURIER', 480, 122, 26, PAL.accent);
     text(ctx, S.sub, 480, 152, 19, PAL.hero);
-    panel(ctx, 148, 240, 664, 148, 0.52);
-    S.how.forEach((line, i) => text(ctx, line, 480, 261 + i * 23, 17, PAL.hero));
+    panel(ctx, 128, 228, 704, 160, 0.52);
+    S.how.forEach((line, i) => text(ctx, line, 480, 247 + i * 22, 16.5, PAL.hero));
     const diffs = ['easy', 'normal', 'hard'];
     UI.diff.forEach((r, i) => button(ctx, r, S.diff[i], ui.difficulty === diffs[i], 20));
     button(ctx, UI.start, `✉ ${S.start}`, true, 28);
@@ -1093,6 +1196,7 @@ function draw(ctx, g, ui) {
     if (ui.best > 0) text(ctx, `${S.best} ${ui.best.toLocaleString()}`, 18, 24, 16, PAL.brass, 'left');
   } else {
     drawSky(ctx, g, t);
+    drawBottomWarning(ctx, g, S, t);
     drawEntities(ctx, g, t);
     if (g.mode === 'play' && (g.warning > 0 || (g.boss && !g.boss.entered))) {
       // Boss entrance演出: the sunset dies down + vignette closes in
@@ -1125,13 +1229,24 @@ function draw(ctx, g, ui) {
       }
       button(ctx, UI.confirm, g.mode === 'win' ? S.again : S.next, true, 25);
     } else if (g.mode === 'over') {
-      ctx.fillStyle = 'rgba(20,15,12,.5)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-      panel(ctx, 190, 104, 580, 410);
-      sprite(ctx, 'splat', 480, 172, 84);
-      text(ctx, S.over, 480, 238, 42, '#ffb3a0');
-      text(ctx, S.overSub, 480, 278, 18, PAL.hero);
-      statsLines(ctx, g, ui, S, 318);
-      button(ctx, UI.confirm, S.again, true, 25);
+      // GAME OVER menu (advisor consensus): Restart Level / Continue
+      // (checkpoint, limited, -25%) / Title — all in the current level.
+      ctx.fillStyle = 'rgba(20,15,12,.58)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      panel(ctx, 215, 30, 530, 462);
+      sprite(ctx, 'splat', 480, 88, 78);
+      text(ctx, S.over, 480, 152, 46, '#ff8a8a');
+      text(ctx, S.overSub, 480, 188, 17, PAL.hero);
+      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn}    ${S.score} ${g.score.toLocaleString()}`,
+        480, 220, 18, PAL.brass);
+      text(ctx, `${S.kills} ${g.kills}    ${S.rings} ${g.ringsGot}    ${S.graze} ${g.graze}    ${S.maxChain} ${g.bestChain}`,
+        480, 248, 16, PAL.hero);
+      button(ctx, UI.goRestart, `${S.restartLv}  [R]`, false, 23);
+      if (g.continuesLeft > 0) {
+        button(ctx, UI.goContinue, `${S.contBtn} ×${g.continuesLeft} (−25%)  [C]`, true, 23);
+      } else {
+        button(ctx, UI.goContinue, S.contNone, false, 23, true);
+      }
+      button(ctx, UI.goTitle, `${S.toTitle}  [T]`, false, 23);
     }
     if (g.levelBanner > 0 && g.mode === 'play' && !g.boss && g.warning <= 0 && g.respawnBanner <= 0) {
       // Level banner sits below the HUD strip (ends y58), never over it.
@@ -1145,16 +1260,6 @@ function draw(ctx, g, ui) {
       panel(ctx, 260, 148, 440, 76, 0.5);
       text(ctx, S.respawn, 480, 174, 36, '#ffd166');
       text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${S.respawnSub}`, 480, 206, 17, PAL.hero);
-    }
-    if (g.mode === 'continue') {
-      ctx.fillStyle = 'rgba(20,15,12,.55)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-      panel(ctx, 210, 62, 540, 424);
-      sprite(ctx, 'hero', 480, 138, 140);
-      text(ctx, S.cont, 480, 214, 44, '#ffd166');
-      text(ctx, S.contSub, 480, 252, 19, PAL.hero);
-      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn}    ${S.score} ${g.score.toLocaleString()}`, 480, 286, 18, PAL.brass);
-      button(ctx, UI.contConfirm, S.contBtn, true, 25);
-      button(ctx, UI.titleBtn, S.toTitle, false, 19);
     }
     if (ui.paused) {
       ctx.fillStyle = 'rgba(20,15,12,.62)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -1265,16 +1370,24 @@ function stageShot(name) {
     game.foes = game.foes.slice(0, 2);
     game.dist = LEVELS[1].len; game.bossSpawned = true;
     game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 830, maxHp: 1350,
-      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, phase: 1, dash: 0, flash: 0 };
+      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, dropCd: 12, phase: 1, dash: 0, flash: 0 };
     game.eshots.push({ x: 560, y: 210, vx: -200, vy: 30, r: 9, grazed: false });
     game.eshots.push({ x: 610, y: 300, vx: -210, vy: -24, r: 9, grazed: false });
   }
   if (name === 'respawn') { // boss-checkpoint respawn banner vs boss pill
     game.dist = LEVELS[1].len; game.bossSpawned = true; game.respawnBanner = 1.9;
     game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 1350, maxHp: 1350,
-      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, phase: 1, dash: 0, flash: 0 };
+      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, dropCd: 12, phase: 1, dash: 0, flash: 0 };
   }
   if (name === 'level') { game.levelBanner = 2.4; game.dist = 120; game.foes = []; game.rings = []; }
+  if (name === 'over' || name === 'over0') { // GAME OVER menu, level 2
+    game.mode = 'over'; game.continuesLeft = name === 'over0' ? 0 : 2;
+  }
+  if (name === 'bottom') { // low in the red warning zone, ink nearby
+    game.courier.y = 438; game.courier.vy = 260;
+    game.eshots.push({ x: 420, y: 400, vx: -200, vy: 40, r: 9, grazed: false });
+    game.eshots.push({ x: 520, y: 452, vx: -210, vy: -20, r: 9, grazed: false });
+  }
   if (name === 'warn') { // WARNING banner + darkened sky, boss not yet in
     game.foes = []; game.rings = []; game.dist = LEVELS[1].len;
     game.bossSpawned = true; game.warning = 1.6;
@@ -1319,8 +1432,10 @@ function toggleLang() {
 }
 function pressConfirm() {
   if (game.mode === 'title') beginRun();
-  else if (game.mode === 'clear' || game.mode === 'continue') confirmQueued = true;
-  else if (game.mode === 'win' || game.mode === 'over') beginRun();
+  // GAME OVER: Enter/Space = Continue (checkpoint) while continues
+  // remain; exhausted = no-op, pick Restart [R] or Title [T] instead.
+  else if (game.mode === 'clear' || game.mode === 'over') confirmQueued = true;
+  else if (game.mode === 'win') beginRun();
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -1345,8 +1460,13 @@ canvas.addEventListener('pointerdown', (e) => {
   if (game.mode === 'play' && inRect(p, UI.pauseBtn, 4)) { setPaused(true); return; }
   if (game.mode === 'play' && inRect(p, UI.muteBtn, 4)) { toggleMute(); return; }
   if (game.mode !== 'play') {
-    if (game.mode === 'continue' && inRect(p, UI.titleBtn, 4)) { game.mode = 'title'; return; }
-    if (inRect(p, game.mode === 'continue' ? UI.contConfirm : UI.confirm, 4)) pressConfirm();
+    if (game.mode === 'over') {
+      if (inRect(p, UI.goRestart, 4)) restartLevel(game);
+      else if (inRect(p, UI.goContinue, 4)) continueGame(game); // disabled at 0
+      else if (inRect(p, UI.goTitle, 4)) game.mode = 'title';
+      return;
+    }
+    if (inRect(p, UI.confirm, 4)) pressConfirm();
     return;
   }
   let role = 'climb';
@@ -1371,7 +1491,9 @@ addEventListener('keydown', (e) => {
   unlockAudio(); startMusic();
   if (e.code === 'KeyL') toggleLang();
   if (e.code === 'KeyM') toggleMute();
-  if (e.code === 'KeyT' && game.mode === 'continue') game.mode = 'title';
+  if (game.mode === 'over' && e.code === 'KeyR') restartLevel(game);
+  if (game.mode === 'over' && e.code === 'KeyC') continueGame(game);
+  if (game.mode === 'over' && e.code === 'KeyT') game.mode = 'title';
   if ((e.code === 'KeyP' || e.code === 'Escape') && game.mode === 'play') setPaused(!ui.paused);
   if (ui.paused && e.code === 'Enter') setPaused(false);
   if (ui.paused && e.code === 'KeyR') { restartLevel(game); setPaused(false); }
@@ -1388,10 +1510,10 @@ addEventListener('keyup', (e) => keys.delete(e.code));
 // --- gamepad (standard mapping): stick/dpad climb+throttle, A/X fire,
 // B/Y bomb, Start pause/confirm. Polled every frame, so held pad inputs
 // survive pause exactly like held keys. ---
-const pad = { climb: false, throttle: 0, fire: false, connected: false };
+const pad = { climb: false, down: false, throttle: 0, fire: false, connected: false };
 let padPrev = [];
 function pollGamepad() {
-  pad.climb = false; pad.throttle = 0; pad.fire = false; pad.connected = false;
+  pad.climb = false; pad.down = false; pad.throttle = 0; pad.fire = false; pad.connected = false;
   let gp = null;
   try { gp = (navigator.getGamepads?.() || []).find((g) => g && g.connected); } catch { gp = null; }
   if (!gp) { padPrev = []; return; }
@@ -1400,6 +1522,7 @@ function pollGamepad() {
   const edge = (i) => btn(i) && !padPrev[i];
   const ax = gp.axes?.[0] || 0, ay = gp.axes?.[1] || 0;
   pad.climb = ay < -0.35 || btn(12); // stick up / dpad up
+  pad.down = ay > 0.35 || btn(13); // stick down / dpad down = dive
   pad.throttle = (ax > 0.35 || btn(15) ? 1 : 0) - (ax < -0.35 || btn(14) ? 1 : 0);
   pad.fire = btn(0) || btn(2); // A / X
   if ([0, 1, 2, 3, 9].some(edge)) { unlockAudio(); startMusic(); }
@@ -1418,6 +1541,7 @@ function readInput() {
   const mouseClimb = roles.has('climb');
   return {
     climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb || pad.climb,
+    down: keys.has('ArrowDown') || keys.has('KeyS') || pad.down,
     throttle: Math.max(-1, Math.min(1,
       (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)
       - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) + pad.throttle)),
@@ -1459,7 +1583,7 @@ function frame(now) {
     if (game.bombs < bombsBefore) bombUntil = 0; // buffered bomb consumed
     confirmQueued = false;
     for (const ev of game.events.splice(0)) playEvent(ev);
-    if ((game.mode === 'win' || game.mode === 'over') && savedBestFor !== `${game.mode}:${game.score}`) {
+    if (game.mode === 'win' && savedBestFor !== `${game.mode}:${game.score}`) {
       savedBestFor = `${game.mode}:${game.score}`;
       if (game.score > ui.best) {
         ui.best = game.score; ui.newBest = true;
@@ -1485,7 +1609,10 @@ window.__paperPost = () => ({
   warning: +game.warning.toFixed(2), chainTimer: +game.chainTimer.toFixed(2),
   graze: game.graze, option: game.option, ringsOnScreen: game.rings.length,
   capsules: game.capsules.length,
-  lives: game.lives, respawns: game.respawns, continues: game.continues,
+  respawns: game.respawns, continues: game.continues,
+  continuesLeft: game.continuesLeft, restarts: game.restarts,
+  levelStartScore: game.levelStartScore, eshots: game.eshots.length,
+  invuln: +game.courier.invuln.toFixed(2), bounceT: +game.courier.bounceT.toFixed(2),
   courierY: Math.round(game.courier.y), vy: Math.round(game.courier.vy),
   lang: ui.lang, difficulty: ui.difficulty, paused: ui.paused, dist: Math.round(game.dist),
   muted: ui.muted, touchSeen: ui.touchSeen, newBest: ui.newBest, best: ui.best,
@@ -1493,6 +1620,6 @@ window.__paperPost = () => ({
 });
 
 // Debug handle for headless respawn/checkpoint verification.
-window.__paperPostDebug = { game, hurtCourier, musicState };
+window.__paperPostDebug = { game, hurtCourier, continueGame, restartLevel, musicState };
 
 })();

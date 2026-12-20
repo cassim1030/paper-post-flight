@@ -1,7 +1,7 @@
 // PAPER POST — shell: input (keyboard/mouse/touch), persistence with
 // localStorage try/catch + in-memory fallback (sandbox-iframe safe),
 // fixed-step loop, and ?shot= staging for screenshots.
-import { createGame, startRun, step, LEVELS, hurtCourier, restartLevel } from './world.js';
+import { createGame, startRun, step, LEVELS, hurtCourier, restartLevel, continueGame } from './world.js';
 import { draw, loadAssets, UI } from './render.js';
 import { unlockAudio, playEvent, startMusic, setMuted, setMusicIntensity, musicState } from './audio.js';
 
@@ -91,16 +91,24 @@ function stageShot(name) {
     game.foes = game.foes.slice(0, 2);
     game.dist = LEVELS[1].len; game.bossSpawned = true;
     game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 830, maxHp: 1350,
-      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, phase: 1, dash: 0, flash: 0 };
+      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, dropCd: 12, phase: 1, dash: 0, flash: 0 };
     game.eshots.push({ x: 560, y: 210, vx: -200, vy: 30, r: 9, grazed: false });
     game.eshots.push({ x: 610, y: 300, vx: -210, vy: -24, r: 9, grazed: false });
   }
   if (name === 'respawn') { // boss-checkpoint respawn banner vs boss pill
     game.dist = LEVELS[1].len; game.bossSpawned = true; game.respawnBanner = 1.9;
     game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 1350, maxHp: 1350,
-      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, phase: 1, dash: 0, flash: 0 };
+      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, dropCd: 12, phase: 1, dash: 0, flash: 0 };
   }
   if (name === 'level') { game.levelBanner = 2.4; game.dist = 120; game.foes = []; game.rings = []; }
+  if (name === 'over' || name === 'over0') { // GAME OVER menu, level 2
+    game.mode = 'over'; game.continuesLeft = name === 'over0' ? 0 : 2;
+  }
+  if (name === 'bottom') { // low in the red warning zone, ink nearby
+    game.courier.y = 438; game.courier.vy = 260;
+    game.eshots.push({ x: 420, y: 400, vx: -200, vy: 40, r: 9, grazed: false });
+    game.eshots.push({ x: 520, y: 452, vx: -210, vy: -20, r: 9, grazed: false });
+  }
   if (name === 'warn') { // WARNING banner + darkened sky, boss not yet in
     game.foes = []; game.rings = []; game.dist = LEVELS[1].len;
     game.bossSpawned = true; game.warning = 1.6;
@@ -145,8 +153,10 @@ function toggleLang() {
 }
 function pressConfirm() {
   if (game.mode === 'title') beginRun();
-  else if (game.mode === 'clear' || game.mode === 'continue') confirmQueued = true;
-  else if (game.mode === 'win' || game.mode === 'over') beginRun();
+  // GAME OVER: Enter/Space = Continue (checkpoint) while continues
+  // remain; exhausted = no-op, pick Restart [R] or Title [T] instead.
+  else if (game.mode === 'clear' || game.mode === 'over') confirmQueued = true;
+  else if (game.mode === 'win') beginRun();
 }
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -171,8 +181,13 @@ canvas.addEventListener('pointerdown', (e) => {
   if (game.mode === 'play' && inRect(p, UI.pauseBtn, 4)) { setPaused(true); return; }
   if (game.mode === 'play' && inRect(p, UI.muteBtn, 4)) { toggleMute(); return; }
   if (game.mode !== 'play') {
-    if (game.mode === 'continue' && inRect(p, UI.titleBtn, 4)) { game.mode = 'title'; return; }
-    if (inRect(p, game.mode === 'continue' ? UI.contConfirm : UI.confirm, 4)) pressConfirm();
+    if (game.mode === 'over') {
+      if (inRect(p, UI.goRestart, 4)) restartLevel(game);
+      else if (inRect(p, UI.goContinue, 4)) continueGame(game); // disabled at 0
+      else if (inRect(p, UI.goTitle, 4)) game.mode = 'title';
+      return;
+    }
+    if (inRect(p, UI.confirm, 4)) pressConfirm();
     return;
   }
   let role = 'climb';
@@ -197,7 +212,9 @@ addEventListener('keydown', (e) => {
   unlockAudio(); startMusic();
   if (e.code === 'KeyL') toggleLang();
   if (e.code === 'KeyM') toggleMute();
-  if (e.code === 'KeyT' && game.mode === 'continue') game.mode = 'title';
+  if (game.mode === 'over' && e.code === 'KeyR') restartLevel(game);
+  if (game.mode === 'over' && e.code === 'KeyC') continueGame(game);
+  if (game.mode === 'over' && e.code === 'KeyT') game.mode = 'title';
   if ((e.code === 'KeyP' || e.code === 'Escape') && game.mode === 'play') setPaused(!ui.paused);
   if (ui.paused && e.code === 'Enter') setPaused(false);
   if (ui.paused && e.code === 'KeyR') { restartLevel(game); setPaused(false); }
@@ -214,10 +231,10 @@ addEventListener('keyup', (e) => keys.delete(e.code));
 // --- gamepad (standard mapping): stick/dpad climb+throttle, A/X fire,
 // B/Y bomb, Start pause/confirm. Polled every frame, so held pad inputs
 // survive pause exactly like held keys. ---
-const pad = { climb: false, throttle: 0, fire: false, connected: false };
+const pad = { climb: false, down: false, throttle: 0, fire: false, connected: false };
 let padPrev = [];
 function pollGamepad() {
-  pad.climb = false; pad.throttle = 0; pad.fire = false; pad.connected = false;
+  pad.climb = false; pad.down = false; pad.throttle = 0; pad.fire = false; pad.connected = false;
   let gp = null;
   try { gp = (navigator.getGamepads?.() || []).find((g) => g && g.connected); } catch { gp = null; }
   if (!gp) { padPrev = []; return; }
@@ -226,6 +243,7 @@ function pollGamepad() {
   const edge = (i) => btn(i) && !padPrev[i];
   const ax = gp.axes?.[0] || 0, ay = gp.axes?.[1] || 0;
   pad.climb = ay < -0.35 || btn(12); // stick up / dpad up
+  pad.down = ay > 0.35 || btn(13); // stick down / dpad down = dive
   pad.throttle = (ax > 0.35 || btn(15) ? 1 : 0) - (ax < -0.35 || btn(14) ? 1 : 0);
   pad.fire = btn(0) || btn(2); // A / X
   if ([0, 1, 2, 3, 9].some(edge)) { unlockAudio(); startMusic(); }
@@ -244,6 +262,7 @@ function readInput() {
   const mouseClimb = roles.has('climb');
   return {
     climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb || pad.climb,
+    down: keys.has('ArrowDown') || keys.has('KeyS') || pad.down,
     throttle: Math.max(-1, Math.min(1,
       (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)
       - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) + pad.throttle)),
@@ -285,7 +304,7 @@ function frame(now) {
     if (game.bombs < bombsBefore) bombUntil = 0; // buffered bomb consumed
     confirmQueued = false;
     for (const ev of game.events.splice(0)) playEvent(ev);
-    if ((game.mode === 'win' || game.mode === 'over') && savedBestFor !== `${game.mode}:${game.score}`) {
+    if (game.mode === 'win' && savedBestFor !== `${game.mode}:${game.score}`) {
       savedBestFor = `${game.mode}:${game.score}`;
       if (game.score > ui.best) {
         ui.best = game.score; ui.newBest = true;
@@ -311,7 +330,10 @@ window.__paperPost = () => ({
   warning: +game.warning.toFixed(2), chainTimer: +game.chainTimer.toFixed(2),
   graze: game.graze, option: game.option, ringsOnScreen: game.rings.length,
   capsules: game.capsules.length,
-  lives: game.lives, respawns: game.respawns, continues: game.continues,
+  respawns: game.respawns, continues: game.continues,
+  continuesLeft: game.continuesLeft, restarts: game.restarts,
+  levelStartScore: game.levelStartScore, eshots: game.eshots.length,
+  invuln: +game.courier.invuln.toFixed(2), bounceT: +game.courier.bounceT.toFixed(2),
   courierY: Math.round(game.courier.y), vy: Math.round(game.courier.vy),
   lang: ui.lang, difficulty: ui.difficulty, paused: ui.paused, dist: Math.round(game.dist),
   muted: ui.muted, touchSeen: ui.touchSeen, newBest: ui.newBest, best: ui.best,
@@ -319,4 +341,4 @@ window.__paperPost = () => ({
 });
 
 // Debug handle for headless respawn/checkpoint verification.
-window.__paperPostDebug = { game, hurtCourier, musicState };
+window.__paperPostDebug = { game, hurtCourier, continueGame, restartLevel, musicState };
