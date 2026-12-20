@@ -39,6 +39,7 @@ const ui = {
   touchSeen: false,
   newBest: false,
   time: 0,
+  resultsAt: -10, // stamped when clear/win/over is entered (count-up)
 };
 if (!['en', 'zh'].includes(ui.lang)) ui.lang = 'zh';
 if (!['easy', 'normal', 'hard'].includes(ui.difficulty)) ui.difficulty = 'normal';
@@ -100,6 +101,16 @@ function stageShot(name) {
       r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, phase: 1, dash: 0, flash: 0 };
   }
   if (name === 'level') { game.levelBanner = 2.4; game.dist = 120; game.foes = []; game.rings = []; }
+  if (name === 'warn') { // WARNING banner + darkened sky, boss not yet in
+    game.foes = []; game.rings = []; game.dist = LEVELS[1].len;
+    game.bossSpawned = true; game.warning = 1.6;
+  }
+  if (name === 'entrance') { // silhouette drifting in under dark sky
+    game.foes = []; game.rings = []; game.dist = LEVELS[1].len;
+    game.bossSpawned = true;
+    game.boss = { kind: 'envelope', x: 905, y: 262, baseY: 262, hp: 1350, maxHp: 1350,
+      r: 104, t: 1, entered: false, atkCd: 9, summonCd: 9, dropCd: 12, phase: 1, dash: 0, flash: 0 };
+  }
   if (name === 'clear' || name === 'end') {
     game.foes = []; game.bullets = []; game.capsules = [];
     game.clearStats = { level: name === 'end' ? 3 : 2, score: 38600, kills: 61,
@@ -124,7 +135,8 @@ const toGame = (e) => {
   const r = canvas.getBoundingClientRect();
   return { x: (e.clientX - r.left) / r.width * 960, y: (e.clientY - r.top) / r.height * 540 };
 };
-const inRect = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+const inRect = (p, r, pad = 0) => p.x >= r.x - pad && p.x <= r.x + r.w + pad
+  && p.y >= r.y - pad && p.y <= r.y + r.h + pad;
 const inCircle = (p, c) => Math.hypot(p.x - c.x, p.y - c.y) <= c.r + 8;
 
 function toggleLang() {
@@ -142,10 +154,10 @@ canvas.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'touch') ui.touchSeen = true; // reveals FIRE/BOMB
   unlockAudio(); startMusic();
   const p = toGame(e);
-  if (inRect(p, UI.lang)) { toggleLang(); return; }
+  if (inRect(p, UI.lang, 4)) { toggleLang(); return; }
   if (game.mode === 'title') {
     const diffs = ['easy', 'normal', 'hard'];
-    const di = UI.diff.findIndex((r) => inRect(p, r));
+    const di = UI.diff.findIndex((r) => inRect(p, r, 3));
     if (di >= 0) { ui.difficulty = diffs[di]; store.set('pp_diff', ui.difficulty); return; }
     if (inRect(p, UI.start)) { beginRun(); return; }
     return;
@@ -156,11 +168,11 @@ canvas.addEventListener('pointerdown', (e) => {
     else if (inRect(p, UI.quitTitle)) { game.mode = 'title'; setPaused(false); }
     return;
   }
-  if (game.mode === 'play' && inRect(p, UI.pauseBtn)) { setPaused(true); return; }
-  if (game.mode === 'play' && inRect(p, UI.muteBtn)) { toggleMute(); return; }
+  if (game.mode === 'play' && inRect(p, UI.pauseBtn, 4)) { setPaused(true); return; }
+  if (game.mode === 'play' && inRect(p, UI.muteBtn, 4)) { toggleMute(); return; }
   if (game.mode !== 'play') {
-    if (game.mode === 'continue' && inRect(p, UI.titleBtn)) { game.mode = 'title'; return; }
-    if (inRect(p, UI.confirm)) pressConfirm();
+    if (game.mode === 'continue' && inRect(p, UI.titleBtn, 4)) { game.mode = 'title'; return; }
+    if (inRect(p, game.mode === 'continue' ? UI.contConfirm : UI.confirm, 4)) pressConfirm();
     return;
   }
   let role = 'climb';
@@ -252,7 +264,7 @@ addEventListener('blur', () => {
 });
 
 // --- loop ---
-let last = performance.now(), acc = 0, savedBestFor = '';
+let last = performance.now(), acc = 0, savedBestFor = '', prevMode = game.mode;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -282,6 +294,10 @@ function frame(now) {
     }
     if (game.mode === 'title') game.scroll += dt * 26; // gentle backdrop drift
   }
+  if (game.mode !== prevMode) {
+    if (['clear', 'win', 'over'].includes(game.mode)) ui.resultsAt = ui.time;
+    prevMode = game.mode;
+  }
   draw(ctx, game, ui);
 }
 requestAnimationFrame(frame);
@@ -291,7 +307,10 @@ window.__paperPost = () => ({
   mode: game.mode, level: game.levelIdx + 1, score: game.score,
   hull: game.hull, shotLv: game.shotLv, kills: game.kills,
   rings: game.ringsGot, chain: game.chain, foes: game.foes.length,
-  boss: game.boss ? { kind: game.boss.kind, hp: game.boss.hp, phase: game.boss.phase } : null,
+  boss: game.boss ? { kind: game.boss.kind, hp: game.boss.hp, phase: game.boss.phase, entered: game.boss.entered } : null,
+  warning: +game.warning.toFixed(2), chainTimer: +game.chainTimer.toFixed(2),
+  graze: game.graze, option: game.option, ringsOnScreen: game.rings.length,
+  capsules: game.capsules.length,
   lives: game.lives, respawns: game.respawns, continues: game.continues,
   courierY: Math.round(game.courier.y), vy: Math.round(game.courier.vy),
   lang: ui.lang, difficulty: ui.difficulty, paused: ui.paused, dist: Math.round(game.dist),

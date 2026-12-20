@@ -57,6 +57,7 @@ export function playEvent(name) {
     case 'summon': tone(196, 0.3, 'sawtooth', 0.2, 392); break;
     case 'dash': noise(0.4, 0.3, 1800); break;
     case 'phase': tone(147, 0.5, 'sawtooth', 0.35, 73); noise(0.4, 0.4, 800); break;
+    case 'bossin': tone(98, 0.7, 'sawtooth', 0.45, 49); noise(0.55, 0.5, 420); break;
     case 'clear': case 'win':
       [523, 659, 784, 1046, 784, 1046].forEach((f, i) => tone(f, 0.3, 'triangle', 0.35, null, i * 0.14));
       break;

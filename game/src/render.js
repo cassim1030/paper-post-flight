@@ -4,7 +4,7 @@
 // Phaser patterns applied without the engine: preload manifest, pixelArt
 // (image-rendering + round positions), parallax scroll factors, depth
 // ordering, tween-like easing on banners/panels.
-import { LEVELS, BOSS_CORE, chainMul, VIEW_W, VIEW_H } from './world.js';
+import { LEVELS, BOSS_CORE, chainMul, CHAIN_WINDOW, VIEW_W, VIEW_H } from './world.js';
 
 export const PAL = { hero: '#FAF0CA', brass: '#D4A373', mid: '#4A3222', ground: '#140F0C', accent: '#F77F00' };
 const SKIES = [
@@ -82,19 +82,24 @@ export function loadAssets() {
 const ready = (im) => im && im.complete && im.naturalWidth > 0;
 
 // Button geometry shared with main.js hit-testing.
+// Touch targets: every button is >=62 game px tall. On an 844x390
+// landscape phone the canvas scales x0.722, so 62 game px renders
+// 44.8 CSS px (the old 52px pause button rendered 37.6px — retest
+// must-fix). FIRE/BOMB diameters 96/74 game px render 69/53 CSS px.
 export const UI = {
-  start: { x: 350, y: 462, w: 260, h: 54 },
-  diff: [0, 1, 2].map((i) => ({ x: 330 + i * 104, y: 404, w: 96, h: 40 })),
-  lang: { x: 866, y: 12, w: 82, h: 36 },
-  confirm: { x: 350, y: 440, w: 260, h: 54 },
+  start: { x: 350, y: 464, w: 260, h: 62 },
+  diff: [0, 1, 2].map((i) => ({ x: 330 + i * 104, y: 394, w: 96, h: 62 })),
+  lang: { x: 856, y: 6, w: 92, h: 62 },
+  confirm: { x: 350, y: 438, w: 260, h: 62 },
+  contConfirm: { x: 350, y: 330, w: 260, h: 62 },
   fire: { x: 878, y: 448, r: 48 },
   bomb: { x: 772, y: 474, r: 37 },
-  titleBtn: { x: 395, y: 502, w: 170, h: 34 },
-  pauseBtn: { x: 884, y: 58, w: 62, h: 42 },
-  muteBtn: { x: 796, y: 58, w: 76, h: 42 },
-  resume: { x: 350, y: 252, w: 260, h: 52 },
-  restartLv: { x: 350, y: 318, w: 260, h: 52 },
-  quitTitle: { x: 350, y: 384, w: 260, h: 52 },
+  titleBtn: { x: 380, y: 402, w: 200, h: 62 },
+  pauseBtn: { x: 876, y: 72, w: 72, h: 62 },
+  muteBtn: { x: 796, y: 72, w: 72, h: 62 },
+  resume: { x: 350, y: 248, w: 260, h: 62 },
+  restartLv: { x: 350, y: 318, w: 260, h: 62 },
+  quitTitle: { x: 350, y: 388, w: 260, h: 62 },
 };
 
 const FONT = '"Trebuchet MS","PingFang TC","Microsoft JhengHei",sans-serif';
@@ -106,12 +111,13 @@ function text(ctx, s, x, y, size, color = PAL.hero, align = 'center', weight = 7
   ctx.fillStyle = color;
   ctx.fillText(s, x, y);
 }
-function sprite(ctx, name, x, y, w, rot = 0, alpha = 1) {
+function sprite(ctx, name, x, y, w, rot = 0, alpha = 1, silhouette = false) {
   const im = imgs[name];
   if (!ready(im)) return;
   const h = w * im.naturalHeight / im.naturalWidth;
   ctx.save();
   ctx.globalAlpha = alpha;
+  if (silhouette) ctx.filter = 'brightness(0) saturate(0)';
   ctx.translate(Math.round(x), Math.round(y));
   if (rot) ctx.rotate(rot);
   ctx.drawImage(im, -w / 2, -h / 2, w, h);
@@ -211,38 +217,23 @@ function drawEntities(ctx, g, t) {
   }
   const b = g.boss;
   if (b) {
-    sprite(ctx, `boss-${b.kind}`, b.x, b.y, 272, Math.sin(b.t * 2.2) * 0.03);
+    // Entrance演出: a black silhouette with one glowing red eye drifts
+    // in under the darkened sky; full sprite + core reveal on entry.
+    sprite(ctx, `boss-${b.kind}`, b.x, b.y, 302, Math.sin(b.t * 2.2) * 0.03, 1, !b.entered);
+    if (!b.entered) {
+      const core = BOSS_CORE[b.kind];
+      const ex = b.x + core.dx, ey = b.y + core.dy;
+      const eg = ctx.createRadialGradient(ex, ey, 1, ex, ey, 26);
+      eg.addColorStop(0, 'rgba(255,60,60,.95)');
+      eg.addColorStop(0.4, 'rgba(230,57,70,.55)');
+      eg.addColorStop(1, 'rgba(230,57,70,0)');
+      ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(ex, ey, 26, 0, 7); ctx.fill();
+      ctx.fillStyle = '#ffdddd';
+      ctx.beginPath(); ctx.arc(ex, ey, 4.5, 0, 7); ctx.fill();
+    }
     if (b.flash > 0.3) {
       ctx.fillStyle = `rgba(255,255,255,${(b.flash - 0.3) * 0.55})`;
       ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
-    }
-    if (b.entered) { // glowing stamp-seal weak core — must read at a glance
-      const core = BOSS_CORE[b.kind];
-      const cx = b.x + core.dx, cy = b.y + core.dy;
-      const pulse = 1 + Math.sin(t * 6) * 0.16;
-      const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 62 * pulse);
-      glow.addColorStop(0, 'rgba(255,255,255,.98)');
-      glow.addColorStop(0.35, 'rgba(250,240,202,.9)');
-      glow.addColorStop(0.65, 'rgba(247,127,0,.55)');
-      glow.addColorStop(1, 'rgba(247,127,0,0)');
-      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, 62 * pulse, 0, 7); ctx.fill();
-      sprite(ctx, 'ring', cx, cy, 56 * pulse, t * 1.6);
-      ctx.save();
-      // expanding sonar ring + solid white target ring + rotating ticks
-      const sonar = (t * 1.4) % 1;
-      ctx.strokeStyle = `rgba(255,209,102,${0.85 * (1 - sonar)})`; ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.arc(cx, cy, 24 + sonar * 34, 0, 7); ctx.stroke();
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3.5;
-      ctx.beginPath(); ctx.arc(cx, cy, 23 * pulse, 0, 7); ctx.stroke();
-      ctx.strokeStyle = '#e63946'; ctx.lineWidth = 4; ctx.lineCap = 'round';
-      for (let i = 0; i < 4; i++) {
-        const a = t * 2.2 + i * Math.PI / 2;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * 30, cy + Math.sin(a) * 30);
-        ctx.lineTo(cx + Math.cos(a) * 40, cy + Math.sin(a) * 40);
-        ctx.stroke();
-      }
-      ctx.restore();
     }
   }
   for (const s of g.bullets) sprite(ctx, 'stamp', s.x, s.y, 27, s.rot);
@@ -279,6 +270,43 @@ function drawEntities(ctx, g, t) {
       ctx.restore();
     }
   }
+  // Weakpoint core marker LAST — above hit particles/booms (retest: it
+  // was drawn under the fx layer and read overexposed/covered). Glow
+  // toned down, and a big x2 badge hangs under the core.
+  if (b && b.entered) {
+    const core = BOSS_CORE[b.kind];
+    const cx = b.x + core.dx, cy = b.y + core.dy;
+    const pulse = 1 + Math.sin(t * 6) * 0.14;
+    const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 48 * pulse);
+    glow.addColorStop(0, 'rgba(255,255,255,.8)');
+    glow.addColorStop(0.4, 'rgba(250,240,202,.5)');
+    glow.addColorStop(0.75, 'rgba(247,127,0,.28)');
+    glow.addColorStop(1, 'rgba(247,127,0,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, 48 * pulse, 0, 7); ctx.fill();
+    sprite(ctx, 'ring', cx, cy, 54 * pulse, t * 1.6);
+    ctx.save();
+    const sonar = (t * 1.4) % 1;
+    ctx.strokeStyle = `rgba(255,209,102,${0.85 * (1 - sonar)})`; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(cx, cy, 24 + sonar * 34, 0, 7); ctx.stroke();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(cx, cy, 23 * pulse, 0, 7); ctx.stroke();
+    ctx.strokeStyle = '#e63946'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      const a = t * 2.2 + i * Math.PI / 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 30, cy + Math.sin(a) * 30);
+      ctx.lineTo(cx + Math.cos(a) * 40, cy + Math.sin(a) * 40);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // x2 badge (dark pill so it reads over sprite, sky and particles)
+    ctx.save();
+    ctx.fillStyle = 'rgba(20,15,12,.88)';
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(cx - 27, cy + 42, 54, 32, 10); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    text(ctx, '×2', cx, cy + 59, 25, '#ffd166');
+  }
 }
 const clampRot = (vy) => Math.max(-0.34, Math.min(0.34, vy / 950));
 
@@ -310,7 +338,7 @@ function drawHud(ctx, g, ui, S) {
     text(ctx, `${S.chain} ${g.chain}  ×${chainMul(g).toFixed(1)}`, 742, 20, 21, PAL.accent);
     ctx.fillStyle = 'rgba(250,240,202,.3)'; ctx.fillRect(668, 35, 148, 6);
     ctx.fillStyle = PAL.accent;
-    ctx.fillRect(668, 35, 148 * Math.max(0, g.chainTimer / 2.6), 6);
+    ctx.fillRect(668, 35, 148 * Math.max(0, g.chainTimer / CHAIN_WINDOW), 6);
   }
   // route progress + distance/goal (same numbers the bar shows; dist is
   // capped at the goal so the boss fight reads "560 / 560m", never over)
@@ -320,10 +348,10 @@ function drawHud(ctx, g, ui, S) {
   ctx.fillRect(18, 52, 150 * frac, 4);
   sprite(ctx, 'option', 18 + 150 * frac, 52, 20);
   text(ctx, `${Math.floor(Math.min(g.dist, lv.len) / 10)} / ${lv.len / 10}m`, 180, 52, 13, PAL.brass, 'left');
-  button(ctx, UI.lang, ui.lang === 'zh' ? 'EN' : '中文', false, 19);
+  button(ctx, UI.lang, ui.lang === 'zh' ? 'EN' : '中文', false, 21);
   if (g.mode === 'play') {
-    button(ctx, UI.pauseBtn, '❚❚', false, 20);
-    button(ctx, UI.muteBtn, ui.muted ? 'M:OFF' : 'M:ON', !!ui.muted, 16);
+    button(ctx, UI.pauseBtn, '❚❚', false, 24);
+    button(ctx, UI.muteBtn, ui.muted ? 'M:OFF' : 'M:ON', !!ui.muted, 17);
   }
 
   const b = g.boss;
@@ -331,7 +359,7 @@ function drawHud(ctx, g, ui, S) {
     // Name / HP bar / core hint live in one pill below the HUD strip
     // (HUD ends y58, pill y64-140) so none of them can overlap the HUD,
     // each other, or pale clouds behind them.
-    panel(ctx, 215, 64, 530, 76, 0.55);
+    panel(ctx, 215, 64, 530, 80, 0.55);
     const name = ui.lang === 'zh' ? lv.bossZh : lv.bossEn;
     text(ctx, `${name}${b.phase === 2 ? '  ⚠' : ''}`, 480, 82, 23, '#ffb3a0');
     ctx.fillStyle = 'rgba(20,15,12,.75)'; ctx.fillRect(230, 96, 500, 17);
@@ -339,7 +367,7 @@ function drawHud(ctx, g, ui, S) {
     const hpFrac = Math.max(0, b.hp / b.maxHp);
     ctx.fillStyle = hpFrac > 0.5 ? PAL.accent : '#e63946';
     ctx.fillRect(232, 98, 496 * hpFrac, 13);
-    text(ctx, S.core, 480, 128, 14, PAL.hero);
+    text(ctx, S.core, 480, 130, 16, PAL.hero);
   }
   // Touch controls appear only after the first touch pointer, so desktop
   // play (and the clear/win panels) stay clean.
@@ -354,29 +382,39 @@ function drawHud(ctx, g, ui, S) {
   }
 }
 
-function drawWarning(ctx, g, S, t) {
+function drawWarning(ctx, g, ui, S, t) {
   if (g.warning <= 0) return;
+  const lv = LEVELS[g.levelIdx];
   const flash = Math.floor(t * 5) % 2 === 0;
   ctx.save();
-  ctx.fillStyle = flash ? 'rgba(180,30,30,.82)' : 'rgba(20,15,12,.82)';
-  ctx.fillRect(0, 196, VIEW_W, 104);
+  ctx.fillStyle = flash ? 'rgba(180,30,30,.86)' : 'rgba(20,15,12,.86)';
+  ctx.fillRect(0, 190, VIEW_W, 120);
   ctx.fillStyle = PAL.hero;
   for (let x = -40; x < VIEW_W; x += 64) {
-    ctx.save(); ctx.translate(x, 196); ctx.rotate(0.6); ctx.fillRect(0, -8, 26, 16); ctx.restore();
-    ctx.save(); ctx.translate(x, 300); ctx.rotate(0.6); ctx.fillRect(0, -8, 26, 16); ctx.restore();
+    ctx.save(); ctx.translate(x, 190); ctx.rotate(0.6); ctx.fillRect(0, -8, 26, 16); ctx.restore();
+    ctx.save(); ctx.translate(x, 310); ctx.rotate(0.6); ctx.fillRect(0, -8, 26, 16); ctx.restore();
   }
   ctx.restore();
-  text(ctx, `⚠ ${S.warning} ⚠`, 480, 238, 52, '#fff');
-  text(ctx, S.warnSub, 480, 278, 19, PAL.hero);
+  text(ctx, `⚠ ${S.warning} ⚠`, 480, 228, 54, '#fff');
+  text(ctx, ui.lang === 'zh' ? lv.bossZh : lv.bossEn, 480, 268, 27, '#ffd166');
+  text(ctx, S.warnSub, 480, 294, 17, PAL.hero);
 }
 
-function statsLines(ctx, g, S, y) {
+function statsLines(ctx, g, ui, S, y) {
   const st = g.clearStats || { score: g.score, kills: g.kills, rings: g.ringsGot, graze: g.graze, bestChain: g.bestChain };
-  text(ctx, `${S.score}  ${st.score.toLocaleString()}`, 480, y, 27, PAL.accent);
+  // Ceremony: score counts up over ~1.25s (ease-out), stars pop in one
+  // by one behind it. ui.resultsAt is stamped on entering clear/win/over
+  // (screenshot staging leaves it at -10 = already settled).
+  const p = Math.max(0, Math.min(1, (ui.time - (ui.resultsAt ?? -10)) / 1.25));
+  const eased = 1 - Math.pow(1 - p, 3);
+  const shown = Math.round(st.score * eased);
+  text(ctx, `${S.score}  ${shown.toLocaleString()}`, 480, y, 27, PAL.accent);
   text(ctx, `${S.kills} ${st.kills}    ${S.rings} ${st.rings}    ${S.graze} ${st.graze}    ${S.maxChain} ${st.bestChain}`,
     480, y + 40, 19, PAL.hero);
   const stars = st.rings >= 10 && st.bestChain >= 18 ? 3 : st.rings >= 5 ? 2 : 1;
-  text(ctx, '★★★'.slice(0, stars) + '☆☆☆'.slice(0, 3 - stars), 480, y + 82, 38, '#ffd166');
+  let starStr = '';
+  for (let i = 0; i < 3; i++) starStr += (i < stars && p > 0.45 + i * 0.18) ? '★' : '☆';
+  text(ctx, starStr, 480, y + 82, 38, '#ffd166');
 }
 
 export function draw(ctx, g, ui) {
@@ -397,18 +435,28 @@ export function draw(ctx, g, ui) {
     text(ctx, 'PAPER POST', 480, 74, 74, PAL.hero);
     text(ctx, ui.lang === 'zh' ? '紙飛機郵差' : 'THE FOX COURIER', 480, 122, 26, PAL.accent);
     text(ctx, S.sub, 480, 152, 19, PAL.hero);
-    panel(ctx, 148, 246, 664, 150, 0.52);
-    S.how.forEach((line, i) => text(ctx, line, 480, 267 + i * 23, 17, PAL.hero));
+    panel(ctx, 148, 240, 664, 148, 0.52);
+    S.how.forEach((line, i) => text(ctx, line, 480, 261 + i * 23, 17, PAL.hero));
     const diffs = ['easy', 'normal', 'hard'];
-    UI.diff.forEach((r, i) => button(ctx, r, S.diff[i], ui.difficulty === diffs[i], 19));
-    button(ctx, UI.start, `✉ ${S.start}`, true, 27);
-    button(ctx, UI.lang, ui.lang === 'zh' ? 'EN' : '中文', false, 19);
-    if (ui.best > 0) text(ctx, `${S.best} ${ui.best.toLocaleString()}`, 480, 532, 15, PAL.brass);
+    UI.diff.forEach((r, i) => button(ctx, r, S.diff[i], ui.difficulty === diffs[i], 20));
+    button(ctx, UI.start, `✉ ${S.start}`, true, 28);
+    button(ctx, UI.lang, ui.lang === 'zh' ? 'EN' : '中文', false, 21);
+    if (ui.best > 0) text(ctx, `${S.best} ${ui.best.toLocaleString()}`, 18, 24, 16, PAL.brass, 'left');
   } else {
     drawSky(ctx, g, t);
     drawEntities(ctx, g, t);
+    if (g.mode === 'play' && (g.warning > 0 || (g.boss && !g.boss.entered))) {
+      // Boss entrance演出: the sunset dies down + vignette closes in
+      // while the silhouette drifts in; HUD/WARNING stay lit above it.
+      ctx.fillStyle = 'rgba(10,6,22,.38)';
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      const vg = ctx.createRadialGradient(480, 270, 240, 480, 270, 620);
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(1, 'rgba(5,2,12,.55)');
+      ctx.fillStyle = vg; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    }
     drawHud(ctx, g, ui, S);
-    if (g.mode === 'play') drawWarning(ctx, g, S, t);
+    if (g.mode === 'play') drawWarning(ctx, g, ui, S, t);
     if (g.mode === 'clear' || g.mode === 'win') {
       ctx.fillStyle = 'rgba(20,15,12,.45)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
       panel(ctx, 190, 104, 580, 410);
@@ -416,7 +464,7 @@ export function draw(ctx, g, ui) {
       text(ctx, g.mode === 'win' ? S.win : S.clear, 480, 232, g.mode === 'win' ? 40 : 44, '#ffd166');
       if (g.mode === 'win') text(ctx, S.winSub, 480, 272, 18, PAL.hero);
       else text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn}`, 480, 272, 18, PAL.brass);
-      statsLines(ctx, g, S, 312);
+      statsLines(ctx, g, ui, S, 312);
       if (g.mode === 'win' && ui.newBest) {
         ctx.save(); ctx.translate(648, 142); ctx.rotate(-0.16);
         ctx.fillStyle = '#e63946'; ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
@@ -433,7 +481,7 @@ export function draw(ctx, g, ui) {
       sprite(ctx, 'splat', 480, 172, 84);
       text(ctx, S.over, 480, 238, 42, '#ffb3a0');
       text(ctx, S.overSub, 480, 278, 18, PAL.hero);
-      statsLines(ctx, g, S, 318);
+      statsLines(ctx, g, ui, S, 318);
       button(ctx, UI.confirm, S.again, true, 25);
     }
     if (g.levelBanner > 0 && g.mode === 'play' && !g.boss && g.warning <= 0 && g.respawnBanner <= 0) {
@@ -451,13 +499,13 @@ export function draw(ctx, g, ui) {
     }
     if (g.mode === 'continue') {
       ctx.fillStyle = 'rgba(20,15,12,.55)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-      panel(ctx, 210, 110, 540, 420);
-      sprite(ctx, 'hero', 480, 186, 150);
-      text(ctx, S.cont, 480, 268, 44, '#ffd166');
-      text(ctx, S.contSub, 480, 308, 19, PAL.hero);
-      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn}    ${S.score} ${g.score.toLocaleString()}`, 480, 344, 18, PAL.brass);
-      button(ctx, UI.confirm, S.contBtn, true, 25);
-      button(ctx, UI.titleBtn, S.toTitle, false, 17);
+      panel(ctx, 210, 62, 540, 424);
+      sprite(ctx, 'hero', 480, 138, 140);
+      text(ctx, S.cont, 480, 214, 44, '#ffd166');
+      text(ctx, S.contSub, 480, 252, 19, PAL.hero);
+      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn}    ${S.score} ${g.score.toLocaleString()}`, 480, 286, 18, PAL.brass);
+      button(ctx, UI.contConfirm, S.contBtn, true, 25);
+      button(ctx, UI.titleBtn, S.toTitle, false, 19);
     }
     if (ui.paused) {
       ctx.fillStyle = 'rgba(20,15,12,.62)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);

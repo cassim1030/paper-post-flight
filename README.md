@@ -36,7 +36,10 @@ and all) to deliver the last letter. Three towns, three bosses, a
 - **Hold anywhere** on the field — climb + fire; release to glide down.
   (Two fingers work: hold to climb with one, tap buttons with the other.)
 - **FIRE / 射擊** and **BOMB / 炸彈** buttons appear after your first
-  touch (hidden on desktop). Portrait phones get a rotate hint.
+  touch (hidden on desktop). All touch targets render ≥44 CSS px on an
+  844×390 landscape phone (buttons 62 game px tall, FIRE/BOMB Ø69/53px).
+  Portrait phones get a rotate hint directly under the canvas, with the
+  title art filling the blank above/below.
 - **FIRE / 射擊** button — shoot without climbing.
 - **BOMB / 炸彈** button — ink bomb. **❚❚** (top-right) — pause menu:
   Resume / Restart Level / Quit to Title. 暫停選單：繼續／重開本關／回標題；
@@ -49,9 +52,15 @@ and all) to deliver the last letter. Three towns, three bosses, a
   **INK KING 墨水大王**, **ENVELOPE KING 信封大王** (the one-eyed envelope),
   **CLOCK POSTMASTER 鐘樓郵局長** (brass owl mech). Bosses summon ink imps,
   fire spread/aimed ink, and in phase 2 add dash + **ring bursts** (with a
-  gap aimed at you) — hit the pulsing **stamp-seal core for ×2 damage**.
-  Boss HP is tuned to ~8–12s at max shot power (measured: 8.4 / 9.8 /
-  11.9s). Enemy ink is a saturated magenta core in a dark outline, readable
+  gap aimed at you) — hit the pulsing **stamp-seal core for ×2 damage**
+  (marker + ×2 badge draw above hit particles). The WARNING names the
+  boss, the sky darkens and it drifts in as a red-eyed silhouette before
+  the full sprite reveals. Boss entry guarantees **shot Lv2 + option
+  planes** (measured wall without it: Lv1 TTK 62–90s, Lv2-no-options
+  25–42s), phase 2 drops a **P capsule**, and a relief capsule drifts in
+  every 12s while below Lv3. Measured TTK: full-run autopilot averages
+  **8.4 / 10.7 / 12.8s** per boss; normal Lv3+OPT power 8.4 / 10.6 /
+  14.2s. Ring/collectible spawning pauses during the duel. Enemy ink is a saturated magenta core in a dark outline, readable
   on pale clouds and dark sky alike. The HUD route bar shows distance /
   goal (e.g. `260 / 560m`, capped at the goal during the boss). Clear a
   town for **MISSION COMPLETE** (stars, score, kills, rings, graze, max
@@ -59,7 +68,9 @@ and all) to deliver the last letter. Three towns, three bosses, a
   the **★ NEW BEST! ★** badge.
 - **P capsules** raise shot level (single → double → 3-way + option paper
   planes). Golden **stamp rings** and **grazing** enemy ink build your
-  **CHAIN** multiplier. EASY / NORMAL / HARD on the title screen.
+  **CHAIN** multiplier (4.0s chain window; graze = +3 chain, +50 score).
+  MISSION COMPLETE / win screens count the score up with stars popping
+  in. EASY / NORMAL / HARD on the title screen.
 - 飛越三座郵鎮，每鎮結尾 WARNING 後打 BOSS；打發光郵戳核心 ×2 傷害。
   撿 P 膠囊強化火力（單發→雙發→三向＋僚機紙飛機），穿郵戳環與擦彈累積
   CHAIN 連鎖倍率。標題畫面可選簡單／普通／困難。
@@ -69,9 +80,10 @@ and all) to deliver the last letter. Three towns, three bosses, a
   1 hull, with a brief invincibility window). The ceiling is a soft clamp.
 - **Hull empty** costs 1 of 3 lives and you **respawn in the same town** —
   at the boss checkpoint if you had reached the boss — with hull refilled,
-  brief blinking invincibility, chain reset and −10% score. Boss-checkpoint
-  respawns floor your shot at Lv2 + option planes (no single-shot death
-  spiral), and taking a hit never drops shot level below Lv2.
+  brief blinking invincibility, chain reset and −10% score. Boss entry
+  and boss-checkpoint respawns floor your shot at Lv2 + option planes
+  (no single-shot death spiral), and taking a hit never drops shot
+  level below Lv2.
 - **Lives out** shows a **CONTINUE?** prompt that keeps you in the current
   town (lives refilled, −25% score). You only return to Level 1 by
   choosing TITLE / starting a new run yourself.
@@ -111,9 +123,9 @@ and all) to deliver the last letter. Three towns, three bosses, a
   `sandbox="allow-scripts"` iframe; `index.html` at repo root serves
   GitHub Pages, `game/index.html` is the hand-in entry.
 - Balance is measured: `node tools/validate.mjs` autopilots 200 seeded
-  Normal runs (gate ≥190 wins). Latest: **200/200 wins, 18 respawns,
-  0 continues** (`tools/validate-report.txt`) — bosses now threaten, but
-  the checkpoint power floor keeps every run winnable.
+  Normal runs (gate ≥190 wins). Latest: **200/200 wins, 1 respawn,
+  0 continues**, avg score 105,679 (`tools/validate-report.txt`) — the
+  boss-entry power floor removed the low-firepower wall.
 - Play locally: `node serve.ts` → http://localhost:8080
   (or open `index.html`). Hand-in check: `MAKEFUN_OUTPUT_DIR=out node main.ts`.
 

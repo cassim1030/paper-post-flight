@@ -5,6 +5,9 @@
 
 export const VIEW_W = 960;
 export const VIEW_H = 540;
+// Chain window: 4.0s (was 2.6s — retest found it stingy; graze/kill/core
+// hits refresh it, HUD bar reads the same constant).
+export const CHAIN_WINDOW = 4.0;
 
 export const DIFFS = {
   easy:   { hull: 7, foeHp: 0.75, bossHp: 0.8,  shotSpeed: 0.8,  waveGap: 1.25, scoreMul: 0.8 },
@@ -104,7 +107,7 @@ function addScore(g, base) {
   g.score += Math.round(base * chainMul(g) * g.diff.scoreMul);
 }
 function bumpChain(g, n = 1) {
-  g.chain += n; g.chainTimer = 2.6;
+  g.chain += n; g.chainTimer = CHAIN_WINDOW;
   g.bestChain = Math.max(g.bestChain, g.chain);
 }
 function burst(g, x, y, kind = 'boom', scale = 1) {
@@ -145,13 +148,28 @@ function spawnRings(g) {
   }
 }
 
+// Boss-entry power floor (retest must-fix): measured boss-only TTK at
+// Lv1 is 62-90s and Lv2-without-options 25-42s — a wall, not a fight —
+// while Lv2+OPT is 10.6/12.4/18.2s and normal Lv3+OPT 8.4/10.6/14.2s.
+// ~10% of autopilot runs reached boss 1 at Lv1, so entry guarantees
+// Lv2 + option planes (same floor as the boss-checkpoint respawn).
+function bossPowerFloor(g) {
+  if (g.shotLv < 2 || !g.option) g.events.push('power');
+  g.shotLv = Math.max(g.shotLv, 2);
+  g.option = true;
+}
+
 function spawnBoss(g) {
   const lv = LEVELS[g.levelIdx];
+  bossPowerFloor(g);
+  g.rings = []; // collectible spawning already pauses at the boss gate;
+  // clear leftovers so the duel has no ring distraction (P-capsule relief
+  // drops during the fight are the deliberate exception, see below).
   g.boss = {
     kind: lv.bossKind, x: 1120, y: 262, baseY: 262,
     hp: Math.round(lv.bossHp * g.diff.bossHp),
     maxHp: Math.round(lv.bossHp * g.diff.bossHp),
-    r: 104, t: 0, entered: false, atkCd: 1.6, summonCd: 5,
+    r: 104, t: 0, entered: false, atkCd: 1.6, summonCd: 5, dropCd: 12,
     phase: 1, dash: 0, flash: 0,
   };
   g.bossSpawned = true;
@@ -334,6 +352,7 @@ export function step(g, input, dt) {
     }
     if (g.dist >= lv.len && g.warning <= 0) {
       g.warning = 2.2; g.events.push('warn');
+      bossPowerFloor(g); // floor lands with the WARNING, not mid-duel
     }
   } else {
     g.scroll += 46 * dt; // world drifts during the boss duel
@@ -373,7 +392,11 @@ export function step(g, input, dt) {
     b.t += dt; b.flash = Math.max(0, b.flash - dt * 6);
     if (!b.entered) {
       b.x -= 190 * dt;
-      if (b.x <= 762) { b.x = 762; b.entered = true; }
+      if (b.x <= 762) { // entrance演出 lands: shake + flash + roar event
+        b.x = 762; b.entered = true;
+        g.shake = Math.max(g.shake, 0.32); g.flash = Math.max(g.flash, 0.28);
+        g.events.push('bossin');
+      }
     } else if (b.dash > 0) {
       b.dash -= dt;
       const k = b.dash / 0.85;
@@ -386,6 +409,13 @@ export function step(g, input, dt) {
       if (b.atkCd <= 0) {
         bossAttack(g);
         b.atkCd = (b.phase === 2 ? 1.25 : 1.7) * (g.difficulty === 'hard' ? 0.85 : 1);
+      }
+      // Low-firepower relief: every 12s of duel, a P capsule drifts in
+      // if the courier is below Lv3 (phase-2 also drops one, below).
+      b.dropCd -= dt;
+      if (b.dropCd <= 0) {
+        b.dropCd = 12;
+        if (g.shotLv < 3) g.capsules.push({ x: b.x - 110, y: b.y, t: 0 });
       }
       b.summonCd -= dt;
       if (b.summonCd <= 0 && g.foes.length < 4) {
@@ -429,8 +459,8 @@ export function step(g, input, dt) {
   for (const s of g.eshots) {
     s.x += s.vx * dt; s.y += s.vy * dt;
     const d = Math.hypot(s.x - c.x, s.y - c.y);
-    if (!s.grazed && d < 52 && d >= 20) {
-      s.grazed = true; g.graze++; bumpChain(g, 2); addScore(g, 25);
+    if (!s.grazed && d < 58 && d >= 20) {
+      s.grazed = true; g.graze++; bumpChain(g, 3); addScore(g, 50);
       g.events.push('graze');
     }
     if (d < 20) { s.dead = true; hurt(g); }
@@ -473,6 +503,9 @@ function damageBoss(g, dmg, onCore) {
     b.phase = 2; g.events.push('phase'); g.shake = Math.max(g.shake, 0.25);
     ringBurst(g); // phase-2 opener: ring burst announces the new pattern
     burst(g, b.x, b.y, 'boom', 1.6);
+    // Phase-2 P capsule: guaranteed mid-fight power relief (at max shot
+    // it converts to a bomb + score, so it is never a dead pickup).
+    g.capsules.push({ x: b.x - 110, y: b.y, t: 0 });
   }
   if (b.hp <= 0) {
     const lv = LEVELS[g.levelIdx];
