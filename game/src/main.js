@@ -3,7 +3,7 @@
 // fixed-step loop, and ?shot= staging for screenshots.
 import { createGame, startRun, step, LEVELS, hurtCourier, restartLevel, continueGame } from './world.js';
 import { draw, loadAssets, UI } from './render.js';
-import { unlockAudio, playEvent, startMusic, setMuted, setMusicIntensity, musicState } from './audio.js';
+import { unlockAudio, playEvent, startMusic, setMuted, setMusicIntensity, musicState, setMusicDuck } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -57,6 +57,7 @@ function toggleMute() {
 function beginRun() {
   game.difficulty = ui.difficulty;
   startRun(game);
+  setMusicDuck(false); // fresh run: BGM back to full
   ui.paused = false; ui.newBest = false;
   applyMute();
   unlockAudio(); startMusic();
@@ -155,7 +156,7 @@ function toggleLang() {
 function pressConfirm() {
   if (game.mode === 'title') beginRun();
   // GAME OVER: Enter/Space = Continue (checkpoint) while continues
-  // remain; exhausted = no-op, pick Restart [R] or Title [T] instead.
+  // remain; exhausted = Restart Level (world step handles the fallthrough).
   else if (game.mode === 'clear' || game.mode === 'over') confirmQueued = true;
   else if (game.mode === 'win') beginRun();
 }
@@ -258,17 +259,49 @@ function pollGamepad() {
   padPrev = (gp.buttons || []).map((b) => !!b.pressed);
 }
 
+// Portrait control deck (DOM buttons under the canvas, see index.html):
+// hold-to-climb / hold-to-fire fill the portrait screen with real
+// controls instead of blank art, so portrait stays playable.
+const deck = { climb: false, fire: false };
+function bindDeck() {
+  const hold = (id, key) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const on = (e) => { e.preventDefault(); ui.touchSeen = true; unlockAudio(); startMusic(); deck[key] = true; };
+    const off = (e) => { e.preventDefault(); deck[key] = false; };
+    el.addEventListener('pointerdown', on);
+    el.addEventListener('pointerup', off);
+    el.addEventListener('pointercancel', off);
+    el.addEventListener('pointerleave', off);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  };
+  hold('deckClimb', 'climb');
+  hold('deckFire', 'fire');
+  const tap = (id, fn) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); ui.touchSeen = true; unlockAudio(); startMusic(); fn();
+    });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  };
+  tap('deckBomb', () => { if (game.mode === 'play' && !ui.paused) queueBomb(); });
+  tap('deckConfirm', () => { if (!ui.paused) pressConfirm(); });
+  tap('deckPause', () => { if (game.mode === 'play') setPaused(!ui.paused); });
+}
+bindDeck();
+
 function readInput() {
   const roles = new Set([...pointers.values()].map((p) => p.role));
   const mouseClimb = roles.has('climb');
   return {
-    climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb || pad.climb,
+    climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb || pad.climb || deck.climb,
     down: keys.has('ArrowDown') || keys.has('KeyS') || pad.down,
     throttle: Math.max(-1, Math.min(1,
       (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)
       - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) + pad.throttle)),
     // mouse/touch hold on the field climbs AND fires; FIRE button fires only
-    fire: keys.has('Space') || keys.has('KeyJ') || roles.has('fire') || mouseClimb || pad.fire,
+    fire: keys.has('Space') || keys.has('KeyJ') || roles.has('fire') || mouseClimb || pad.fire || deck.fire,
     bomb: performance.now() < bombUntil,
     confirm: confirmQueued,
   };
@@ -291,6 +324,9 @@ function frame(now) {
   last = now;
   if (!shot) pollGamepad();
   setMusicIntensity(game.boss?.entered ? (game.boss.phase >= 2 ? 2 : 1) : 0);
+  // BGM ducks on GAME OVER and restores on continue/restart/title —
+  // synced from mode every frame so no exit path can strand it ducked.
+  setMusicDuck(game.mode === 'over');
   if (!ui.paused) ui.time += dt;
   if (!ui.paused && !shot) {
     acc += dt;
@@ -339,6 +375,8 @@ window.__paperPost = () => ({
   lang: ui.lang, difficulty: ui.difficulty, paused: ui.paused, dist: Math.round(game.dist),
   muted: ui.muted, touchSeen: ui.touchSeen, newBest: ui.newBest, best: ui.best,
   pad: { ...pad }, pointers: pointers.size,
+  checkpoint: game.checkpoint, checkpointBanner: +(game.checkpointBanner || 0).toFixed(2),
+  music: musicState(), deck: { ...deck },
 });
 
 // Debug handle for headless respawn/checkpoint verification.

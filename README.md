@@ -27,7 +27,7 @@ and all) to deliver the last letter. Three towns, three bosses, a
 | Stamp shots | `SPACE` / `J` / mouse hold |
 | Ink bomb (clears enemy shots) | `X` / `K` |
 | Pause (Resume / Restart Level / Quit to Title) | `P` / `Esc` or ❚❚ button; auto-pauses when the tab loses focus; held climb/fire inputs survive pause/resume |
-| GAME OVER menu | `R` Restart Level · `C` / `Enter` Continue (checkpoint) · `T` Title, or tap the buttons |
+| GAME OVER menu | `R` Restart Level · `C` / `Enter` Continue (checkpoint; Enter = Restart once continues are exhausted) · `T` Title, or tap the buttons. BGM fades/ducks on GAME OVER and restores on Continue/Restart/Title |
 | Mute (music-box BGM + SFX; boss fights add a faster harmony layer, phase 2 adds echo/pulse) | `M` or the M:ON/OFF button |
 | Gamepad | stick / dpad — climb + throttle · `A`/`X` — fire · `B`/`Y` — bomb · `Start` — pause / confirm |
 | Language | `L` (or the EN/中文 button) |
@@ -39,8 +39,10 @@ and all) to deliver the last letter. Three towns, three bosses, a
 - **FIRE / 射擊** and **BOMB / 炸彈** buttons appear after your first
   touch (hidden on desktop). All touch targets render ≥44 CSS px on an
   844×390 landscape phone (buttons 62 game px tall, FIRE/BOMB Ø69/53px).
-  Portrait phones get a rotate hint directly under the canvas, with the
-  title art filling the blank above/below.
+  Portrait phones get the canvas pinned to the top, a slim rotate strip
+  under it, and a full touch control deck (hold CLIMB / FIRE, BOMB,
+  PAUSE, START/OK + tips) filling the rest of the screen — no blank
+  bars, no clipped buttons.
 - **FIRE / 射擊** button — shoot without climbing.
 - **BOMB / 炸彈** button — ink bomb. **❚❚** (top-right) — pause menu:
   Resume / Restart Level / Quit to Title. 暫停選單：繼續／重開本關／回標題；
@@ -90,10 +92,12 @@ and all) to deliver the last letter. Three towns, three bosses, a
   Level 1; there is no automatic in-level respawn):
   - **RESTART LEVEL** `[R]` — back to this town's start; score/stats
     return to what they were when you entered the level.
-  - **CONTINUE** `[C]` — checkpoint respawn (boss checkpoint if you
-    reached the boss, otherwise level start), hull refilled,
-    **−25% score**, limited to **3 continues per level** (HUD shows
-    `CONT ×n/3`; the button greys out when exhausted).
+  - **CONTINUE** `[C]` / `Enter` — checkpoint respawn: the **mid-level
+    checkpoint** (halfway, banked with a ✉ CHECKPOINT banner + route-bar
+    tick) or the boss checkpoint if you reached the boss, otherwise
+    level start. Hull refilled, **−25% score**, limited to **3 continues
+    per level** (HUD shows `CONT ×n/3`; the button greys out when
+    exhausted and `Enter` then means Restart Level).
   - **TITLE** `[T]` — back to the title screen.
 - 底部有紅色警戒區（紅色漸層＋斜紋＋低飛時閃爍「⚠ 拉起！」）。
   **掉到底部扣 1 HP**，0.35 秒反彈回約 40% 螢幕高度，1.8 秒閃爍
@@ -102,9 +106,11 @@ and all) to deliver the last letter. Three towns, three bosses, a
   無法靠掉底跳關。
 - **HP 歸零 = GAME OVER** 選單，永遠留在**本關**（第 2 關死不會回
   第 1 關，也沒有自動重生）：**重開本關** `[R]`（回本鎮起點，
-  分數/統計回到進關時）、**檢查點續關** `[C]`（BOSS 檢查點或關卡
-  起點重生，耐久補滿，**分數 −25%**，**每關限 3 次**，HUD 顯示
-  續關次數，用完按鈕灰化）、**回標題** `[T]`。
+  分數/統計回到進關時）、**檢查點續關** `[C]`/`Enter`（**中途檢查點**
+  或 BOSS 檢查點重生，未到中途則回起點；耐久補滿，**分數 −25%**，
+  **每關限 3 次**，HUD 顯示續關次數，用完按鈕灰化且 `Enter` 改為
+  重開本關）、**回標題** `[T]`。GAME OVER 時 BGM 淡出壓低，
+  續關/重開/回標題後恢復。
 
 ## Art / 美術
 - Style: 16-bit pixel art, derived from the approved concept image

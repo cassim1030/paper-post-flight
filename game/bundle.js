@@ -23,6 +23,11 @@ const BOUNCE_TIME = 0.35;
 const FALL_INVULN = 1.8;
 const WARN_Y = 400;                // bottom warning zone top
 const MAX_CONTINUES = 3;           // per level (attempt)
+// Mid-level checkpoint at half the route: a non-boss death after this
+// point Continues here instead of rerunning the whole 5200-6000 route;
+// the boss gate remains the final checkpoint.
+const CHECKPOINT_FRAC = 0.5;
+const checkpointAt = (lv) => Math.round(lv.len * CHECKPOINT_FRAC);
 
 const DIFFS = {
   easy:   { hull: 7, foeHp: 0.75, bossHp: 0.8,  shotSpeed: 0.8,  waveGap: 1.25, scoreMul: 0.8 },
@@ -82,6 +87,7 @@ function createGame(seed = 1, difficulty = 'normal') {
     chain: 0, chainTimer: 0, bestChain: 0,
     hull: 5, respawns: 0, continues: 0, continuesLeft: MAX_CONTINUES, restarts: 0,
     levelStartScore: 0, levelStartStats: null, respawnBanner: 0, bombs: 3, shotLv: 1, option: false,
+    checkpoint: 0, checkpointBanner: 0, // furthest Continue point this attempt
     courier: { x: 185, y: 270, vy: 0, invuln: 0, fireCd: 0, bombCd: 0, bounceT: 0, bounceFrom: 0 },
     speed: 215, // px/s scroll (throttle)
     foes: [], bullets: [], eshots: [], rings: [], capsules: [], fx: [],
@@ -110,6 +116,7 @@ function snapshotLevelStart(g) {
 }
 function nextLevel(g) {
   g.levelIdx++;
+  g.checkpoint = 0; g.checkpointBanner = 0;
   g.continuesLeft = MAX_CONTINUES; // fresh 3 continues for the new town
   snapshotLevelStart(g);
   g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
@@ -294,10 +301,17 @@ function respawn(g) {
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 2.5; g.courier.bounceT = 0;
   g.boss = null;
   if (atBoss) {
+    g.checkpoint = LEVELS[g.levelIdx].len;
     g.dist = LEVELS[g.levelIdx].len; g.bossSpawned = true; g.warning = 1.4;
     // Checkpoint power floor: re-entering a ~10s boss at single-shot is a
     // death spiral, not a challenge (validator death-loops measured).
     g.shotLv = Math.max(g.shotLv, 2); g.option = true;
+  }
+  else if (g.checkpoint > 0) {
+    // Mid-level checkpoint respawn: resume halfway, waves/rings re-arm
+    // just ahead so the courier is not dropped into a spawn wall.
+    g.dist = g.checkpoint; g.waveAt = g.checkpoint + 520;
+    g.ringAt = g.checkpoint + 800; g.warning = 0; g.bossSpawned = false;
   }
   else { g.dist = 0; g.waveAt = 600; g.ringAt = 1000; g.warning = 0; }
   g.respawnBanner = 1.9;
@@ -348,13 +362,17 @@ function step(g, input, dt) {
   }
   if (g.mode === 'over') { // GAME OVER menu: restart / continue
     if (input.restart) restartLevel(g);
-    else if (input.confirm) continueGame(g); // no-op when exhausted
+    // Enter/confirm = Continue while any remain; once exhausted it
+    // falls through to Restart Level (matches SKY SHARK), never a
+    // dead key on the menu.
+    else if (input.confirm) { if (!continueGame(g)) restartLevel(g); }
     return;
   }
   if (g.mode !== 'play') return;
   if (g.hitstop > 0) { g.hitstop -= dt; return; }
   g.time += dt;
   g.respawnBanner = Math.max(0, g.respawnBanner - dt);
+  g.checkpointBanner = Math.max(0, (g.checkpointBanner || 0) - dt);
   g.levelBanner = Math.max(0, (g.levelBanner || 0) - dt);
   const c = g.courier, lv = LEVELS[g.levelIdx];
   g.flash = Math.max(0, g.flash - dt * 2.4);
@@ -402,6 +420,11 @@ function step(g, input, dt) {
   if (!bossActive) {
     g.dist += g.speed * dt;
     g.scroll += g.speed * dt;
+    const mid = checkpointAt(lv);
+    if (g.checkpoint < mid && g.dist >= mid && g.dist < lv.len) {
+      g.checkpoint = mid; g.checkpointBanner = 1.8;
+      g.events.push('checkpoint');
+    }
     if (g.dist >= g.waveAt && g.dist < lv.len - 500) {
       spawnWave(g);
       g.waveAt = g.dist + (640 + g.rng() * 260) * g.diff.waveGap;
@@ -592,6 +615,7 @@ function damageBoss(g, dmg, onCore) {
 // MAX_CONTINUES continues.
 function restartLevel(g) {
   g.restarts++;
+  g.checkpoint = 0; g.checkpointBanner = 0;
   g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
   g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
   g.boss = null; g.bossSpawned = false; g.warning = 0;
@@ -611,7 +635,7 @@ function restartLevel(g) {
 // PAPER POST — synthesized WebAudio SFX + a warm music-box loop.
 // No audio files; everything is oscillators/noise, unlocked on first input.
 
-let actx = null, master = null, musicTimer = null, stepIdx = 0, muted = false, intensity = 0;
+let actx = null, master = null, musicGain = null, musicTimer = null, stepIdx = 0, muted = false, intensity = 0, ducked = false;
 
 function unlockAudio() {
   if (actx) { if (actx.state === 'suspended') actx.resume().catch(() => {}); return; }
@@ -620,10 +644,15 @@ function unlockAudio() {
     master = actx.createGain();
     master.gain.value = 0.32;
     master.connect(actx.destination);
+    // BGM lives on its own bus so GAME OVER can fade/duck the music
+    // without touching SFX (the game-over jingle stays full level).
+    musicGain = actx.createGain();
+    musicGain.gain.value = ducked ? 0.08 : 1;
+    musicGain.connect(master);
   } catch { actx = null; }
 }
 
-function tone(freq, dur, type = 'square', vol = 0.5, slideTo = null, delay = 0) {
+function tone(freq, dur, type = 'square', vol = 0.5, slideTo = null, delay = 0, dest = null) {
   if (!actx) return;
   const t0 = actx.currentTime + delay;
   const o = actx.createOscillator(), g = actx.createGain();
@@ -631,7 +660,7 @@ function tone(freq, dur, type = 'square', vol = 0.5, slideTo = null, delay = 0) 
   if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
   g.gain.setValueAtTime(vol, t0);
   g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-  o.connect(g).connect(master);
+  o.connect(g).connect(dest || master);
   o.start(t0); o.stop(t0 + dur + 0.02);
 }
 
@@ -675,6 +704,7 @@ function playEvent(name) {
     case 'down': tone(392, 0.5, 'sawtooth', 0.35, 98); noise(0.45, 0.5, 700); break;
     case 'respawn': [392, 523, 659].forEach((f, i) => tone(f, 0.2, 'triangle', 0.3, null, i * 0.09)); break;
     case 'continue': [262, 262, 392].forEach((f, i) => tone(f, 0.3, 'square', 0.22, null, i * 0.2)); break;
+    case 'checkpoint': tone(784, 0.16, 'sine', 0.3); tone(1175, 0.24, 'sine', 0.28, null, 0.08); break;
     case 'over': [392, 330, 262, 196].forEach((f, i) => tone(f, 0.4, 'triangle', 0.35, null, i * 0.22)); break;
   }
 }
@@ -685,7 +715,21 @@ const BASS = [131, 98, 110, 98];
 // 0 = postal stroll, 1 = boss duel, 2 = boss phase 2. Same music-box
 // melody, but tempo lifts and harmony/bass layers stack in.
 function setMusicIntensity(n) { intensity = Math.max(0, Math.min(2, n | 0)); }
-function musicState() { return { intensity, muted, ctx: actx ? actx.state : 'none', playing: !!musicTimer }; }
+function musicState() {
+  return { intensity, muted, ducked, ctx: actx ? actx.state : 'none',
+    playing: !!musicTimer, musicGain: musicGain ? +musicGain.gain.value.toFixed(3) : null };
+}
+// GAME OVER duck: fade BGM to a whisper on death, restore on
+// continue/restart/title. Idempotent — safe to call every frame.
+function setMusicDuck(d) {
+  if (d === ducked) return;
+  ducked = d;
+  if (!actx || !musicGain) return;
+  const t = actx.currentTime;
+  musicGain.gain.cancelScheduledValues(t);
+  musicGain.gain.setValueAtTime(musicGain.gain.value, t);
+  musicGain.gain.linearRampToValueAtTime(d ? 0.08 : 1, t + (d ? 0.8 : 0.5));
+}
 function startMusic() {
   if (!actx || musicTimer) return;
   const tick = () => {
@@ -693,15 +737,15 @@ function startMusic() {
     if (!actx || actx.state !== 'running' || muted) return;
     const i = stepIdx++;
     const f = MELODY[i % MELODY.length];
-    tone(f, 0.34, 'sine', 0.13);
-    if (i % 4 === 0) tone(BASS[(i / 4) % BASS.length | 0], 1.1, 'triangle', 0.16);
+    tone(f, 0.34, 'sine', 0.13, null, 0, musicGain);
+    if (i % 4 === 0) tone(BASS[(i / 4) % BASS.length | 0], 1.1, 'triangle', 0.16, null, 0, musicGain);
     if (intensity >= 1) {
-      tone(f * 1.5, 0.22, 'triangle', 0.055); // harmony fifth
-      if (i % 2 === 0) tone(BASS[(i / 2) % BASS.length | 0] * 2, 0.3, 'triangle', 0.07);
+      tone(f * 1.5, 0.22, 'triangle', 0.055, null, 0, musicGain); // harmony fifth
+      if (i % 2 === 0) tone(BASS[(i / 2) % BASS.length | 0] * 2, 0.3, 'triangle', 0.07, null, 0, musicGain);
     }
     if (intensity >= 2) {
-      tone(f * 2, 0.18, 'sine', 0.045, null, 0.08); // music-box echo
-      if (i % 4 === 2) tone(98, 0.32, 'triangle', 0.15); // low pulse
+      tone(f * 2, 0.18, 'sine', 0.045, null, 0.08, musicGain); // music-box echo
+      if (i % 4 === 2) tone(98, 0.32, 'triangle', 0.15, null, 0, musicGain); // low pulse
     }
   };
   tick();
@@ -734,7 +778,7 @@ const STR = {
           'Gamepad: stick/dpad fly · A/X fire · B/Y bomb · Start pause',
           'P capsules power up · stamp rings · graze ink for CHAIN',
           '⚠ Red zone: hitting the bottom = −1 HP + bounce back up',
-          'HP 0 = GAME OVER: Restart / Continue ×3 per level (−25%) / Title',
+          'HP 0 = GAME OVER: Continue ×3 (−25%, mid/boss checkpoint) / Restart / Title',
           'Beat all 3 town bosses — MISSION COMPLETE!'],
     score: 'SCORE', level: 'LEVEL', shot: 'SHOT', chain: 'CHAIN',
     warning: 'WARNING', warnSub: 'a huge ink signature approaches…',
@@ -747,7 +791,7 @@ const STR = {
     core: 'hit the glowing stamp-seal core ×2',
     respawn: 'BACK IN THE AIR!', respawnSub: 'respawned in this town — keep going',
     contBtn: 'CONTINUE', contNone: 'CONTINUE — none left', toTitle: 'TITLE',
-    pullUp: '⚠ PULL UP! ⚠', contHud: 'CONT', newBest: '★ NEW BEST! ★',
+    pullUp: '⚠ PULL UP! ⚠', contHud: 'CONT', newBest: '★ NEW BEST! ★', checkpoint: '✉ CHECKPOINT',
   },
   zh: {
     sub: '狐狸郵差大戰偷信的墨水怪', start: '起飛送件',
@@ -756,7 +800,7 @@ const STR = {
           '手把：搖桿/十字鍵飛行 · A/X 射擊 · B/Y 炸彈 · Start 暫停',
           '撿 P 膠囊強化 · 穿郵戳環 · 擦彈累積 CHAIN 連鎖',
           '⚠ 紅色警戒區：掉到底部扣 1 HP 並反彈回空中',
-          'HP 歸零 GAME OVER：重開本關／檢查點續關（每關 3 次，−25%）／回標題',
+          'HP 歸零 GAME OVER：檢查點續關（中途／BOSS，每關 3 次，−25%）／重開／回標題',
           '擊敗三座郵鎮 BOSS — MISSION COMPLETE！'],
     score: '分數', level: '關卡', shot: '火力', chain: '連鎖',
     warning: 'WARNING 警告', warnSub: '巨大的墨水簽名正在接近…',
@@ -769,7 +813,7 @@ const STR = {
     core: '打發光的郵戳核心 ×2 傷害',
     respawn: '重新出發！', respawnSub: '在本鎮重生，繼續送件',
     contBtn: '檢查點續關', contNone: '續關次數已用完', toTitle: '回標題',
-    pullUp: '⚠ 拉起！⚠', contHud: '續關', newBest: '★ 新紀錄！ ★',
+    pullUp: '⚠ 拉起！⚠', contHud: '續關', newBest: '★ 新紀錄！ ★', checkpoint: '✉ 檢查點',
   },
 };
 
@@ -1103,6 +1147,10 @@ function drawHud(ctx, g, ui, S) {
   ctx.fillStyle = PAL.brass;
   ctx.fillRect(18, 52, 150 * frac, 4);
   sprite(ctx, 'option', 18 + 150 * frac, 52, 20);
+  // mid-level checkpoint tick on the route bar (lit once banked)
+  const cpX = 18 + 150 * (checkpointAt(lv) / lv.len);
+  ctx.fillStyle = g.checkpoint >= checkpointAt(lv) ? '#ffd166' : 'rgba(250,240,202,.55)';
+  ctx.fillRect(cpX - 1.5, 48, 3, 12);
   text(ctx, `${Math.floor(Math.min(g.dist, lv.len) / 10)} / ${lv.len / 10}m`, 180, 52, 13, PAL.brass, 'left');
   button(ctx, UI.lang, ui.lang === 'zh' ? 'EN' : '中文', false, 21);
   if (g.mode === 'play') {
@@ -1136,6 +1184,19 @@ function drawHud(ctx, g, ui, S) {
     ctx.restore();
     text(ctx, label, btn.x, btn.y, btn.r > 40 ? 20 : 16);
   }
+}
+
+// Boss-approach darkness, front-loaded: the sky starts dying ~1100
+// route units BEFORE the WARNING gate and an ease-out curve lands most
+// of the darkening in the first third of the approach, so by the time
+// WARNING fires the scene is already near-full dark (retest: the old
+// constant darken only switched on with the banner, too late/flat).
+function bossDarkness(g) {
+  if (g.boss) return g.boss.entered ? 0 : 1;
+  if (g.warning > 0) return 0.85 + 0.15 * Math.max(0, 1 - g.warning / 2.2);
+  const lv = LEVELS[g.levelIdx];
+  const p = Math.max(0, Math.min(1, (g.dist - (lv.len - 1100)) / 1100));
+  return 1 - Math.pow(1 - p, 3); // ease-out: front-loaded
 }
 
 function drawWarning(ctx, g, ui, S, t) {
@@ -1204,14 +1265,16 @@ function draw(ctx, g, ui) {
     drawSky(ctx, g, t);
     drawBottomWarning(ctx, g, S, t);
     drawEntities(ctx, g, t);
-    if (g.mode === 'play' && (g.warning > 0 || (g.boss && !g.boss.entered))) {
-      // Boss entrance演出: the sunset dies down + vignette closes in
-      // while the silhouette drifts in; HUD/WARNING stay lit above it.
-      ctx.fillStyle = 'rgba(10,6,22,.38)';
+    const dark = g.mode === 'play' ? bossDarkness(g) : 0;
+    if (dark > 0.01) {
+      // Boss approach/entrance演出: sunset dies down (front-loaded,
+      // starts before WARNING) + vignette closes in while the
+      // silhouette drifts in; HUD/WARNING stay lit above it.
+      ctx.fillStyle = `rgba(10,6,22,${(0.46 * dark).toFixed(3)})`;
       ctx.fillRect(0, 0, VIEW_W, VIEW_H);
       const vg = ctx.createRadialGradient(480, 270, 240, 480, 270, 620);
       vg.addColorStop(0, 'rgba(0,0,0,0)');
-      vg.addColorStop(1, 'rgba(5,2,12,.55)');
+      vg.addColorStop(1, `rgba(5,2,12,${(0.6 * dark).toFixed(3)})`);
       ctx.fillStyle = vg; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
     }
     drawHud(ctx, g, ui, S);
@@ -1246,7 +1309,9 @@ function draw(ctx, g, ui) {
         480, 220, 18, PAL.brass);
       text(ctx, `${S.kills} ${g.kills}    ${S.rings} ${g.ringsGot}    ${S.graze} ${g.graze}    ${S.maxChain} ${g.bestChain}`,
         480, 248, 16, PAL.hero);
-      button(ctx, UI.goRestart, `${S.restartLv}  [R]`, false, 23);
+      button(ctx, UI.goRestart,
+        `${S.restartLv}  [R${g.continuesLeft > 0 ? '' : ' / Enter'}]`,
+        g.continuesLeft <= 0, 23);
       if (g.continuesLeft > 0) {
         button(ctx, UI.goContinue, `${S.contBtn} ×${g.continuesLeft} (−25%)  [C]`, true, 23);
       } else {
@@ -1266,6 +1331,10 @@ function draw(ctx, g, ui) {
       panel(ctx, 260, 148, 440, 76, 0.5);
       text(ctx, S.respawn, 480, 174, 36, '#ffd166');
       text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${S.respawnSub}`, 480, 206, 17, PAL.hero);
+    }
+    if (g.checkpointBanner > 0 && g.mode === 'play' && g.respawnBanner <= 0) {
+      panel(ctx, 360, 70, 240, 46, 0.55);
+      text(ctx, S.checkpoint, 480, 94, 24, '#ffd166');
     }
     if (ui.paused) {
       ctx.fillStyle = 'rgba(20,15,12,.62)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -1342,6 +1411,7 @@ function toggleMute() {
 function beginRun() {
   game.difficulty = ui.difficulty;
   startRun(game);
+  setMusicDuck(false); // fresh run: BGM back to full
   ui.paused = false; ui.newBest = false;
   applyMute();
   unlockAudio(); startMusic();
@@ -1440,7 +1510,7 @@ function toggleLang() {
 function pressConfirm() {
   if (game.mode === 'title') beginRun();
   // GAME OVER: Enter/Space = Continue (checkpoint) while continues
-  // remain; exhausted = no-op, pick Restart [R] or Title [T] instead.
+  // remain; exhausted = Restart Level (world step handles the fallthrough).
   else if (game.mode === 'clear' || game.mode === 'over') confirmQueued = true;
   else if (game.mode === 'win') beginRun();
 }
@@ -1543,17 +1613,49 @@ function pollGamepad() {
   padPrev = (gp.buttons || []).map((b) => !!b.pressed);
 }
 
+// Portrait control deck (DOM buttons under the canvas, see index.html):
+// hold-to-climb / hold-to-fire fill the portrait screen with real
+// controls instead of blank art, so portrait stays playable.
+const deck = { climb: false, fire: false };
+function bindDeck() {
+  const hold = (id, key) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const on = (e) => { e.preventDefault(); ui.touchSeen = true; unlockAudio(); startMusic(); deck[key] = true; };
+    const off = (e) => { e.preventDefault(); deck[key] = false; };
+    el.addEventListener('pointerdown', on);
+    el.addEventListener('pointerup', off);
+    el.addEventListener('pointercancel', off);
+    el.addEventListener('pointerleave', off);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  };
+  hold('deckClimb', 'climb');
+  hold('deckFire', 'fire');
+  const tap = (id, fn) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); ui.touchSeen = true; unlockAudio(); startMusic(); fn();
+    });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  };
+  tap('deckBomb', () => { if (game.mode === 'play' && !ui.paused) queueBomb(); });
+  tap('deckConfirm', () => { if (!ui.paused) pressConfirm(); });
+  tap('deckPause', () => { if (game.mode === 'play') setPaused(!ui.paused); });
+}
+bindDeck();
+
 function readInput() {
   const roles = new Set([...pointers.values()].map((p) => p.role));
   const mouseClimb = roles.has('climb');
   return {
-    climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb || pad.climb,
+    climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb || pad.climb || deck.climb,
     down: keys.has('ArrowDown') || keys.has('KeyS') || pad.down,
     throttle: Math.max(-1, Math.min(1,
       (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)
       - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) + pad.throttle)),
     // mouse/touch hold on the field climbs AND fires; FIRE button fires only
-    fire: keys.has('Space') || keys.has('KeyJ') || roles.has('fire') || mouseClimb || pad.fire,
+    fire: keys.has('Space') || keys.has('KeyJ') || roles.has('fire') || mouseClimb || pad.fire || deck.fire,
     bomb: performance.now() < bombUntil,
     confirm: confirmQueued,
   };
@@ -1576,6 +1678,9 @@ function frame(now) {
   last = now;
   if (!shot) pollGamepad();
   setMusicIntensity(game.boss?.entered ? (game.boss.phase >= 2 ? 2 : 1) : 0);
+  // BGM ducks on GAME OVER and restores on continue/restart/title —
+  // synced from mode every frame so no exit path can strand it ducked.
+  setMusicDuck(game.mode === 'over');
   if (!ui.paused) ui.time += dt;
   if (!ui.paused && !shot) {
     acc += dt;
@@ -1624,6 +1729,8 @@ window.__paperPost = () => ({
   lang: ui.lang, difficulty: ui.difficulty, paused: ui.paused, dist: Math.round(game.dist),
   muted: ui.muted, touchSeen: ui.touchSeen, newBest: ui.newBest, best: ui.best,
   pad: { ...pad }, pointers: pointers.size,
+  checkpoint: game.checkpoint, checkpointBanner: +(game.checkpointBanner || 0).toFixed(2),
+  music: musicState(), deck: { ...deck },
 });
 
 // Debug handle for headless respawn/checkpoint verification.

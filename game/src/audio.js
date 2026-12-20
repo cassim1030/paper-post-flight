@@ -1,7 +1,7 @@
 // PAPER POST — synthesized WebAudio SFX + a warm music-box loop.
 // No audio files; everything is oscillators/noise, unlocked on first input.
 
-let actx = null, master = null, musicTimer = null, stepIdx = 0, muted = false, intensity = 0;
+let actx = null, master = null, musicGain = null, musicTimer = null, stepIdx = 0, muted = false, intensity = 0, ducked = false;
 
 export function unlockAudio() {
   if (actx) { if (actx.state === 'suspended') actx.resume().catch(() => {}); return; }
@@ -10,10 +10,15 @@ export function unlockAudio() {
     master = actx.createGain();
     master.gain.value = 0.32;
     master.connect(actx.destination);
+    // BGM lives on its own bus so GAME OVER can fade/duck the music
+    // without touching SFX (the game-over jingle stays full level).
+    musicGain = actx.createGain();
+    musicGain.gain.value = ducked ? 0.08 : 1;
+    musicGain.connect(master);
   } catch { actx = null; }
 }
 
-function tone(freq, dur, type = 'square', vol = 0.5, slideTo = null, delay = 0) {
+function tone(freq, dur, type = 'square', vol = 0.5, slideTo = null, delay = 0, dest = null) {
   if (!actx) return;
   const t0 = actx.currentTime + delay;
   const o = actx.createOscillator(), g = actx.createGain();
@@ -21,7 +26,7 @@ function tone(freq, dur, type = 'square', vol = 0.5, slideTo = null, delay = 0) 
   if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
   g.gain.setValueAtTime(vol, t0);
   g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-  o.connect(g).connect(master);
+  o.connect(g).connect(dest || master);
   o.start(t0); o.stop(t0 + dur + 0.02);
 }
 
@@ -65,6 +70,7 @@ export function playEvent(name) {
     case 'down': tone(392, 0.5, 'sawtooth', 0.35, 98); noise(0.45, 0.5, 700); break;
     case 'respawn': [392, 523, 659].forEach((f, i) => tone(f, 0.2, 'triangle', 0.3, null, i * 0.09)); break;
     case 'continue': [262, 262, 392].forEach((f, i) => tone(f, 0.3, 'square', 0.22, null, i * 0.2)); break;
+    case 'checkpoint': tone(784, 0.16, 'sine', 0.3); tone(1175, 0.24, 'sine', 0.28, null, 0.08); break;
     case 'over': [392, 330, 262, 196].forEach((f, i) => tone(f, 0.4, 'triangle', 0.35, null, i * 0.22)); break;
   }
 }
@@ -75,7 +81,21 @@ const BASS = [131, 98, 110, 98];
 // 0 = postal stroll, 1 = boss duel, 2 = boss phase 2. Same music-box
 // melody, but tempo lifts and harmony/bass layers stack in.
 export function setMusicIntensity(n) { intensity = Math.max(0, Math.min(2, n | 0)); }
-export function musicState() { return { intensity, muted, ctx: actx ? actx.state : 'none', playing: !!musicTimer }; }
+export function musicState() {
+  return { intensity, muted, ducked, ctx: actx ? actx.state : 'none',
+    playing: !!musicTimer, musicGain: musicGain ? +musicGain.gain.value.toFixed(3) : null };
+}
+// GAME OVER duck: fade BGM to a whisper on death, restore on
+// continue/restart/title. Idempotent — safe to call every frame.
+export function setMusicDuck(d) {
+  if (d === ducked) return;
+  ducked = d;
+  if (!actx || !musicGain) return;
+  const t = actx.currentTime;
+  musicGain.gain.cancelScheduledValues(t);
+  musicGain.gain.setValueAtTime(musicGain.gain.value, t);
+  musicGain.gain.linearRampToValueAtTime(d ? 0.08 : 1, t + (d ? 0.8 : 0.5));
+}
 export function startMusic() {
   if (!actx || musicTimer) return;
   const tick = () => {
@@ -83,15 +103,15 @@ export function startMusic() {
     if (!actx || actx.state !== 'running' || muted) return;
     const i = stepIdx++;
     const f = MELODY[i % MELODY.length];
-    tone(f, 0.34, 'sine', 0.13);
-    if (i % 4 === 0) tone(BASS[(i / 4) % BASS.length | 0], 1.1, 'triangle', 0.16);
+    tone(f, 0.34, 'sine', 0.13, null, 0, musicGain);
+    if (i % 4 === 0) tone(BASS[(i / 4) % BASS.length | 0], 1.1, 'triangle', 0.16, null, 0, musicGain);
     if (intensity >= 1) {
-      tone(f * 1.5, 0.22, 'triangle', 0.055); // harmony fifth
-      if (i % 2 === 0) tone(BASS[(i / 2) % BASS.length | 0] * 2, 0.3, 'triangle', 0.07);
+      tone(f * 1.5, 0.22, 'triangle', 0.055, null, 0, musicGain); // harmony fifth
+      if (i % 2 === 0) tone(BASS[(i / 2) % BASS.length | 0] * 2, 0.3, 'triangle', 0.07, null, 0, musicGain);
     }
     if (intensity >= 2) {
-      tone(f * 2, 0.18, 'sine', 0.045, null, 0.08); // music-box echo
-      if (i % 4 === 2) tone(98, 0.32, 'triangle', 0.15); // low pulse
+      tone(f * 2, 0.18, 'sine', 0.045, null, 0.08, musicGain); // music-box echo
+      if (i % 4 === 2) tone(98, 0.32, 'triangle', 0.15, null, 0, musicGain); // low pulse
     }
   };
   tick();

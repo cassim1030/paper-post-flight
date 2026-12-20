@@ -17,21 +17,59 @@
     box-shadow:0 18px 60px rgba(0,0,0,.55);cursor:pointer;touch-action:none;
     -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
   #rotate{display:none}
+  #deck{display:none}
   @media (orientation:portrait){
-    /* Hint sits directly under the canvas; the title art fills the
-       portrait blank above/below instead of dead black bars. */
-    body{background:linear-gradient(rgba(20,15,12,.55),rgba(20,15,12,.82)),
+    /* Portrait: canvas pins to the top at full width, a slim rotate
+       strip sits under it, and a real touch control deck fills the
+       rest of the screen — no 75% blank art, no clipped buttons. */
+    body{background:linear-gradient(rgba(20,15,12,.45),rgba(20,15,12,.85)),
       url("game/assets/title-bg.jpg") center/cover no-repeat var(--ground)}
-    #wrap{background:transparent}
-    #rotate{display:block;padding:10px 18px;border-radius:999px;white-space:nowrap;
-      background:rgba(20,15,12,.88);color:var(--hero);border:2px solid var(--brass);
-      font-weight:700;font-size:15px;pointer-events:none}
+    #wrap{background:transparent;justify-content:flex-start;gap:0}
+    canvas{width:100vw;box-shadow:0 10px 34px rgba(0,0,0,.55)}
+    #rotate{display:block;width:100%;padding:5px 8px;text-align:center;
+      background:rgba(20,15,12,.88);color:var(--hero);
+      border-bottom:2px solid var(--brass);
+      font-weight:700;font-size:13px;pointer-events:none;white-space:nowrap;overflow:hidden}
+    #deck{display:flex;flex:1;width:100%;flex-direction:column;gap:12px;
+      padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+    .deck-row{display:flex;gap:12px}
+    .deck-main{flex:0 0 34%}
+    .deck-btn{flex:1;min-height:76px;border-radius:18px;cursor:pointer;
+      border:2px solid var(--brass);background:rgba(74,50,34,.9);color:var(--hero);
+      font:800 22px/1.25 "Trebuchet MS","PingFang TC","Microsoft JhengHei",sans-serif;
+      touch-action:none;-webkit-user-select:none;user-select:none;
+      -webkit-tap-highlight-color:transparent}
+    .deck-btn span{font-size:13px;font-weight:700;opacity:.85}
+    .deck-btn:active{background:var(--accent);color:#fff}
+    .deck-accent{background:rgba(247,127,0,.92);color:#fff;border-color:var(--hero)}
+    #deckInfo{flex:1;display:flex;flex-direction:column;justify-content:center;gap:8px;
+      padding:16px 20px;border-radius:18px;border:2px solid rgba(212,163,115,.75);
+      background:rgba(20,15,12,.72);color:var(--hero);font-size:16px;font-weight:700;line-height:1.5}
+    #deckInfo b{color:#ffd166;font-size:19px}
+    #deckHelp{text-align:center;color:var(--hero);font-size:13px;font-weight:700;
+      text-shadow:0 1px 4px rgba(0,0,0,.9)}
   }
 </style>
 </head>
 <body>
 <div id="wrap"><canvas id="game" width="960" height="540" aria-label="Paper Post fox courier flight shooter"></canvas>
-<div id="rotate">↻ 請旋轉螢幕橫向遊玩 · Rotate for best play</div></div>
+<div id="rotate">↻ 橫向遊玩視野最佳 · Rotate for best play</div>
+<div id="deck" aria-label="Portrait touch controls">
+  <div class="deck-row deck-main">
+    <button id="deckClimb" class="deck-btn" type="button">▲ 爬升<br><span>CLIMB · 按住</span></button>
+    <button id="deckFire" class="deck-btn deck-accent" type="button">✉ 射擊<br><span>FIRE · 按住</span></button>
+  </div>
+  <div id="deckInfo"><b>✉ 狐狸郵差送件中</b>
+    <span>按住「爬升」上升、放開滑翔下降；「射擊」只射不爬。</span>
+    <span>紅色警戒區掉到底部扣 1 HP；中途與 BOSS 前都有檢查點，續關每關 3 次（−25%）。</span>
+    <span>橫向遊玩視野最佳，直向也能用下方大按鈕完整遊玩。</span></div>
+  <div class="deck-row">
+    <button id="deckBomb" class="deck-btn" type="button">💣 炸彈<br><span>BOMB</span></button>
+    <button id="deckPause" class="deck-btn" type="button">❚❚ 暫停<br><span>PAUSE</span></button>
+    <button id="deckConfirm" class="deck-btn deck-accent" type="button">▶ 開始／確認<br><span>START · OK</span></button>
+  </div>
+  <div id="deckHelp">按住爬升、放開滑翔 · 紅區掉底扣 1 HP · 橫向遊玩視野最佳</div>
+</div></div>
 <script src="game/bundle.js"></script>
 </body>
 </html>

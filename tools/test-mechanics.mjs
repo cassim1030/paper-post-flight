@@ -1,7 +1,8 @@
 // test-mechanics.mjs — advisor-consensus fall/death design checks
 // (pure world model, deterministic). Run: node tools/test-mechanics.mjs
 import { createGame, startRun, step, continueGame, restartLevel,
-  hurtCourier, LEVELS, BOUNCE_Y } from '../game/src/world.js';
+  hurtCourier, LEVELS, BOUNCE_Y, checkpointAt } from '../game/src/world.js';
+import { bossDarkness } from '../game/src/render.js';
 
 let fails = 0;
 const check = (name, cond, detail = '') => {
@@ -75,7 +76,7 @@ const DT = 1 / 60;
 }
 
 // 4. Continues exhausted: continueGame refuses (menu option disabled),
-//    mode stays GAME OVER; restart still works.
+//    but Enter/confirm falls through to Restart Level (SKY SHARK parity).
 {
   const g = createGame(4, 'normal'); startRun(g);
   for (let i = 0; i < 3; i++) {
@@ -86,9 +87,58 @@ const DT = 1 / 60;
   check('4th death: continues exhausted', g.mode === 'over' && g.continuesLeft === 0);
   check('continue refused when exhausted', continueGame(g) === false && g.mode === 'over');
   step(g, { confirm: true }, DT);
-  check('confirm input also cannot continue', g.mode === 'over');
-  step(g, { restart: true }, DT);
-  check('restart input recovers to play', g.mode === 'play' && g.continuesLeft === 3);
+  check('exhausted Enter = Restart Level', g.mode === 'play' && g.dist === 0
+    && g.continuesLeft === 3 && g.checkpoint === 0,
+    `mode=${g.mode} dist=${g.dist} continuesLeft=${g.continuesLeft}`);
+}
+
+// 5. Mid-level checkpoint: crossing half the route banks it; a non-boss
+//    death past it Continues at halfway (-25%, 3/level), not the start;
+//    death before it still Continues at the start; Restart clears it.
+{
+  const g = createGame(5, 'normal'); startRun(g);
+  const mid = checkpointAt(LEVELS[0]); // 2600 of 5200
+  g.dist = mid - 30; g.waveAt = 1e9; g.ringAt = 1e9;
+  for (let i = 0; i < 30 && g.checkpoint < mid; i++) step(g, { climb: g.courier.y > 270 }, DT);
+  check('crossing halfway banks checkpoint + banner', g.checkpoint === mid
+    && g.checkpointBanner > 0 && g.events.includes('checkpoint'),
+    `checkpoint=${g.checkpoint}/${mid} banner=${g.checkpointBanner.toFixed(2)}`);
+  g.dist = 4300; g.score = 40000; g.hull = 1; g.courier.invuln = 0; hurtCourier(g);
+  check('non-boss death past mid -> GAME OVER', g.mode === 'over' && g.levelIdx === 0);
+  const ok = continueGame(g);
+  check('continue respawns at MID checkpoint, -25%, 3->2 left',
+    ok && g.mode === 'play' && g.dist === mid && g.score === 30000
+      && g.continuesLeft === 2 && g.hull === g.diff.hull && !g.bossSpawned,
+    `dist=${g.dist} score=${g.score} continuesLeft=${g.continuesLeft}`);
+  g.hull = 1; g.courier.invuln = 0; hurtCourier(g);
+  continueGame(g);
+  check('second continue still mid checkpoint', g.dist === mid && g.continuesLeft === 1);
+  restartLevel(g);
+  check('restart clears checkpoint to level start', g.dist === 0 && g.checkpoint === 0
+    && g.continuesLeft === 3);
+  const g2 = createGame(6, 'normal'); startRun(g2);
+  g2.dist = 2000; g2.hull = 1; hurtCourier(g2); continueGame(g2);
+  check('death before mid continues at start', g2.dist === 0 && g2.mode === 'play');
+}
+
+// 6. Boss warning darken is front-loaded: starts before the WARNING
+//    gate, most of the curve lands early, near-full by WARNING.
+{
+  const g = createGame(7, 'normal'); startRun(g);
+  const len = LEVELS[0].len;
+  g.dist = len - 1600;
+  check('far from boss: no darken', bossDarkness(g) === 0);
+  g.dist = len - 800; // 27% into the 1100 approach window
+  const early = bossDarkness(g);
+  check('approach darken front-loaded (>0.55 at 27% in)', early > 0.55,
+    `darkness=${early.toFixed(2)}`);
+  g.dist = len; g.warning = 2.2;
+  check('WARNING start already >=0.85 dark', bossDarkness(g) >= 0.85,
+    `darkness=${bossDarkness(g).toFixed(2)}`);
+  g.warning = 0; g.boss = { entered: false };
+  check('silhouette entrance full dark', bossDarkness(g) === 1);
+  g.boss.entered = true;
+  check('boss entered: darken lifts', bossDarkness(g) === 0);
 }
 
 console.log(fails ? `${fails} FAILURES` : 'ALL PASS');

@@ -19,6 +19,11 @@ export const BOUNCE_TIME = 0.35;
 export const FALL_INVULN = 1.8;
 export const WARN_Y = 400;                // bottom warning zone top
 export const MAX_CONTINUES = 3;           // per level (attempt)
+// Mid-level checkpoint at half the route: a non-boss death after this
+// point Continues here instead of rerunning the whole 5200-6000 route;
+// the boss gate remains the final checkpoint.
+export const CHECKPOINT_FRAC = 0.5;
+export const checkpointAt = (lv) => Math.round(lv.len * CHECKPOINT_FRAC);
 
 export const DIFFS = {
   easy:   { hull: 7, foeHp: 0.75, bossHp: 0.8,  shotSpeed: 0.8,  waveGap: 1.25, scoreMul: 0.8 },
@@ -78,6 +83,7 @@ export function createGame(seed = 1, difficulty = 'normal') {
     chain: 0, chainTimer: 0, bestChain: 0,
     hull: 5, respawns: 0, continues: 0, continuesLeft: MAX_CONTINUES, restarts: 0,
     levelStartScore: 0, levelStartStats: null, respawnBanner: 0, bombs: 3, shotLv: 1, option: false,
+    checkpoint: 0, checkpointBanner: 0, // furthest Continue point this attempt
     courier: { x: 185, y: 270, vy: 0, invuln: 0, fireCd: 0, bombCd: 0, bounceT: 0, bounceFrom: 0 },
     speed: 215, // px/s scroll (throttle)
     foes: [], bullets: [], eshots: [], rings: [], capsules: [], fx: [],
@@ -106,6 +112,7 @@ function snapshotLevelStart(g) {
 }
 function nextLevel(g) {
   g.levelIdx++;
+  g.checkpoint = 0; g.checkpointBanner = 0;
   g.continuesLeft = MAX_CONTINUES; // fresh 3 continues for the new town
   snapshotLevelStart(g);
   g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
@@ -290,10 +297,17 @@ export function respawn(g) {
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 2.5; g.courier.bounceT = 0;
   g.boss = null;
   if (atBoss) {
+    g.checkpoint = LEVELS[g.levelIdx].len;
     g.dist = LEVELS[g.levelIdx].len; g.bossSpawned = true; g.warning = 1.4;
     // Checkpoint power floor: re-entering a ~10s boss at single-shot is a
     // death spiral, not a challenge (validator death-loops measured).
     g.shotLv = Math.max(g.shotLv, 2); g.option = true;
+  }
+  else if (g.checkpoint > 0) {
+    // Mid-level checkpoint respawn: resume halfway, waves/rings re-arm
+    // just ahead so the courier is not dropped into a spawn wall.
+    g.dist = g.checkpoint; g.waveAt = g.checkpoint + 520;
+    g.ringAt = g.checkpoint + 800; g.warning = 0; g.bossSpawned = false;
   }
   else { g.dist = 0; g.waveAt = 600; g.ringAt = 1000; g.warning = 0; }
   g.respawnBanner = 1.9;
@@ -344,13 +358,17 @@ export function step(g, input, dt) {
   }
   if (g.mode === 'over') { // GAME OVER menu: restart / continue
     if (input.restart) restartLevel(g);
-    else if (input.confirm) continueGame(g); // no-op when exhausted
+    // Enter/confirm = Continue while any remain; once exhausted it
+    // falls through to Restart Level (matches SKY SHARK), never a
+    // dead key on the menu.
+    else if (input.confirm) { if (!continueGame(g)) restartLevel(g); }
     return;
   }
   if (g.mode !== 'play') return;
   if (g.hitstop > 0) { g.hitstop -= dt; return; }
   g.time += dt;
   g.respawnBanner = Math.max(0, g.respawnBanner - dt);
+  g.checkpointBanner = Math.max(0, (g.checkpointBanner || 0) - dt);
   g.levelBanner = Math.max(0, (g.levelBanner || 0) - dt);
   const c = g.courier, lv = LEVELS[g.levelIdx];
   g.flash = Math.max(0, g.flash - dt * 2.4);
@@ -398,6 +416,11 @@ export function step(g, input, dt) {
   if (!bossActive) {
     g.dist += g.speed * dt;
     g.scroll += g.speed * dt;
+    const mid = checkpointAt(lv);
+    if (g.checkpoint < mid && g.dist >= mid && g.dist < lv.len) {
+      g.checkpoint = mid; g.checkpointBanner = 1.8;
+      g.events.push('checkpoint');
+    }
     if (g.dist >= g.waveAt && g.dist < lv.len - 500) {
       spawnWave(g);
       g.waveAt = g.dist + (640 + g.rng() * 260) * g.diff.waveGap;
@@ -588,6 +611,7 @@ function damageBoss(g, dmg, onCore) {
 // MAX_CONTINUES continues.
 export function restartLevel(g) {
   g.restarts++;
+  g.checkpoint = 0; g.checkpointBanner = 0;
   g.dist = 0; g.waveAt = 600; g.ringAt = 1000;
   g.foes = []; g.eshots = []; g.bullets = []; g.rings = []; g.capsules = [];
   g.boss = null; g.bossSpawned = false; g.warning = 0;
