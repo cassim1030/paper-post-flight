@@ -253,6 +253,10 @@ function hurt(g) {
 // level-entry snapshot), Continue (checkpoint respawn, max 3 per
 // level, -25% score) or Title. Death on level 2 never returns to Lv1.
 function die(g) {
+  // Menu screens must be rock-stable: kill every transient effect so
+  // the GAME OVER panel never jitters (shake only decays in play,
+  // so a leftover value would shake the menu forever).
+  g.shake = 0; g.flash = 0; g.hitstop = 0;
   g.chain = 0; g.chainTimer = 0;
   g.courier.bounceT = 0;
   g.mode = 'over';
@@ -565,7 +569,7 @@ function damageBoss(g, dmg, onCore) {
     burst(g, b.x, b.y, 'boom', 3);
     burst(g, b.x - 70, b.y - 60, 'boom', 2);
     burst(g, b.x + 40, b.y + 70, 'boom', 2.2);
-    g.hitstop = 0.14; g.shake = 0.6; g.flash = 0.7;
+    g.hitstop = 0; g.shake = 0; g.flash = 0; // MISSION COMPLETE screen: no shake
     g.eshots = []; g.foes = [];
     g.boss = null;
     g.clearStats = {

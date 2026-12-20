@@ -63,6 +63,7 @@ function beginRun() {
 }
 function setPaused(p) {
   ui.paused = p;
+  if (p) { game.shake = 0; game.flash = 0; } // frozen pause screen, no jitter
   applyMute(); // sound muted while paused (user mute still honoured)
   // Held inputs are NOT dropped: keys/pointers stay registered, so a
   // climb/fire held through pause resumes the moment you unpause.

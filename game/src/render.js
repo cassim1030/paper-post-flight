@@ -462,9 +462,11 @@ function statsLines(ctx, g, ui, S, y) {
 
 export function draw(ctx, g, ui) {
   const S = STR[ui.lang] || STR.en;
-  const t = ui.time;
+  // World clock freezes behind menus/pause (g.time stops in over/clear/win);
+  // only title/play animate. Menu count-up uses ui.time separately.
+  const t = (g.mode === 'play' || g.mode === 'title') && !ui.paused ? ui.time : g.time;
   ctx.save();
-  if (g.shake > 0) {
+  if (g.shake > 0 && g.mode === 'play' && !ui.paused) { // menus/pause never shake
     const m = g.shake * 16;
     ctx.translate((Math.random() - 0.5) * m, (Math.random() - 0.5) * m);
   }
