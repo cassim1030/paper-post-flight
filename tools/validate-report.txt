@@ -1,3 +1,3 @@
-runs 200  wins 200 (100%)  respawns 0  continues 0  fails {}
-avg score 61135  avg kills 81.7  avg rings 19.8  avg graze 6.1  avg best-chain 36.9
+runs 200  wins 200 (100%)  respawns 18  continues 0  fails {}
+avg score 62840  avg kills 88.8  avg rings 19.7  avg graze 18.7  avg best-chain 36.1
 ALL PASS

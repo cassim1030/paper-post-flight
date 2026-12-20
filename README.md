@@ -26,12 +26,17 @@ and all) to deliver the last letter. Three towns, three bosses, a
 | Throttle | `←` `→` (or `A` / `D`) |
 | Stamp shots | `SPACE` / `J` / mouse hold |
 | Ink bomb (clears enemy shots) | `X` / `K` |
-| Pause (Resume / Restart Level / Quit to Title) | `P` / `Esc` or ❚❚ button; auto-pauses when the tab loses focus |
+| Pause (Resume / Restart Level / Quit to Title) | `P` / `Esc` or ❚❚ button; auto-pauses when the tab loses focus; held climb/fire inputs survive pause/resume |
+| Mute (music-box BGM + SFX; boss fights add a faster harmony layer, phase 2 adds echo/pulse) | `M` or the M:ON/OFF button |
+| Gamepad | stick / dpad — climb + throttle · `A`/`X` — fire · `B`/`Y` — bomb · `Start` — pause / confirm |
 | Language | `L` (or the EN/中文 button) |
 | Difficulty | title-screen buttons or `1` `2` `3` |
 
 ### Mobile / 手機
 - **Hold anywhere** on the field — climb + fire; release to glide down.
+  (Two fingers work: hold to climb with one, tap buttons with the other.)
+- **FIRE / 射擊** and **BOMB / 炸彈** buttons appear after your first
+  touch (hidden on desktop). Portrait phones get a rotate hint.
 - **FIRE / 射擊** button — shoot without climbing.
 - **BOMB / 炸彈** button — ink bomb. **❚❚** (top-right) — pause menu:
   Resume / Restart Level / Quit to Title. 暫停選單：繼續／重開本關／回標題；
@@ -43,9 +48,15 @@ and all) to deliver the last letter. Three towns, three bosses, a
   Lighthouse Post Office**. Each ends with a WARNING and a boss:
   **INK KING 墨水大王**, **ENVELOPE KING 信封大王** (the one-eyed envelope),
   **CLOCK POSTMASTER 鐘樓郵局長** (brass owl mech). Bosses summon ink imps,
-  fire spread/aimed ink, dash in phase 2 — hit the glowing **stamp-seal
-  core for ×2 damage**. Clear a town for **MISSION COMPLETE** (stars,
-  score, kills, rings, graze, max chain); clear all three to deliver the mail.
+  fire spread/aimed ink, and in phase 2 add dash + **ring bursts** (with a
+  gap aimed at you) — hit the pulsing **stamp-seal core for ×2 damage**.
+  Boss HP is tuned to ~8–12s at max shot power (measured: 8.4 / 9.8 /
+  11.9s). Enemy ink is a saturated magenta core in a dark outline, readable
+  on pale clouds and dark sky alike. The HUD route bar shows distance /
+  goal (e.g. `260 / 560m`, capped at the goal during the boss). Clear a
+  town for **MISSION COMPLETE** (stars, score, kills, rings, graze, max
+  chain); clear all three to deliver the mail — beat your best score for
+  the **★ NEW BEST! ★** badge.
 - **P capsules** raise shot level (single → double → 3-way + option paper
   planes). Golden **stamp rings** and **grazing** enemy ink build your
   **CHAIN** multiplier. EASY / NORMAL / HARD on the title screen.
@@ -58,7 +69,9 @@ and all) to deliver the last letter. Three towns, three bosses, a
   1 hull, with a brief invincibility window). The ceiling is a soft clamp.
 - **Hull empty** costs 1 of 3 lives and you **respawn in the same town** —
   at the boss checkpoint if you had reached the boss — with hull refilled,
-  brief blinking invincibility, chain reset and −10% score.
+  brief blinking invincibility, chain reset and −10% score. Boss-checkpoint
+  respawns floor your shot at Lv2 + option planes (no single-shot death
+  spiral), and taking a hit never drops shot level below Lv2.
 - **Lives out** shows a **CONTINUE?** prompt that keeps you in the current
   town (lives refilled, −25% score). You only return to Level 1 by
   choosing TITLE / starting a new run yourself.
@@ -98,8 +111,9 @@ and all) to deliver the last letter. Three towns, three bosses, a
   `sandbox="allow-scripts"` iframe; `index.html` at repo root serves
   GitHub Pages, `game/index.html` is the hand-in entry.
 - Balance is measured: `node tools/validate.mjs` autopilots 200 seeded
-  Normal runs (gate ≥190 wins). Latest: **200/200 wins, 0 respawns,
-  0 continues** (`tools/validate-report.txt`).
+  Normal runs (gate ≥190 wins). Latest: **200/200 wins, 18 respawns,
+  0 continues** (`tools/validate-report.txt`) — bosses now threaten, but
+  the checkpoint power floor keeps every run winnable.
 - Play locally: `node serve.ts` → http://localhost:8080
   (or open `index.html`). Hand-in check: `MAKEFUN_OUTPUT_DIR=out node main.ts`.
 

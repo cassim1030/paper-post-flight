@@ -16,9 +16,17 @@
     image-rendering:pixelated;image-rendering:crisp-edges;
     box-shadow:0 18px 60px rgba(0,0,0,.55);cursor:pointer;touch-action:none;
     -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  #rotate{display:none}
+  @media (orientation:portrait){
+    #rotate{display:block;position:fixed;top:14px;left:50%;transform:translateX(-50%);
+      z-index:10;padding:10px 18px;border-radius:999px;white-space:nowrap;
+      background:rgba(20,15,12,.88);color:var(--hero);border:2px solid var(--brass);
+      font-weight:700;font-size:15px;pointer-events:none}
+  }
 </style>
 </head>
 <body>
+<div id="rotate">↻ 請旋轉螢幕橫向遊玩 · Rotate for best play</div>
 <div id="wrap"><canvas id="game" width="960" height="540" aria-label="Paper Post fox courier flight shooter"></canvas></div>
 <script src="game/bundle.js"></script>
 </body>

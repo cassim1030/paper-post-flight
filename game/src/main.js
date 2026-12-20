@@ -3,7 +3,7 @@
 // fixed-step loop, and ?shot= staging for screenshots.
 import { createGame, startRun, step, LEVELS, hurtCourier, restartLevel } from './world.js';
 import { draw, loadAssets, UI } from './render.js';
-import { unlockAudio, playEvent, startMusic, setMuted } from './audio.js';
+import { unlockAudio, playEvent, startMusic, setMuted, setMusicIntensity, musicState } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -35,6 +35,9 @@ const ui = {
   difficulty: store.get('pp_diff', 'normal'),
   best: Number(store.get('pp_best', '0')) || 0,
   paused: false,
+  muted: store.get('pp_muted', '0') === '1',
+  touchSeen: false,
+  newBest: false,
   time: 0,
 };
 if (!['en', 'zh'].includes(ui.lang)) ui.lang = 'zh';
@@ -43,16 +46,26 @@ if (!['easy', 'normal', 'hard'].includes(ui.difficulty)) ui.difficulty = 'normal
 const seed = Number(params.get('seed')) || (Math.floor(Math.random() * 1e9) + 1);
 const game = createGame(seed, ui.difficulty);
 
+// Effective mute = user's M toggle OR paused. Neither overrides the other.
+function applyMute() { setMuted(ui.muted || ui.paused); }
+function toggleMute() {
+  ui.muted = !ui.muted;
+  store.set('pp_muted', ui.muted ? '1' : '0');
+  applyMute();
+}
 function beginRun() {
   game.difficulty = ui.difficulty;
   startRun(game);
-  ui.paused = false; setMuted(false);
+  ui.paused = false; ui.newBest = false;
+  applyMute();
   unlockAudio(); startMusic();
 }
 function setPaused(p) {
   ui.paused = p;
-  setMuted(p); // sound muted while paused
-  pointers.clear();
+  applyMute(); // sound muted while paused (user mute still honoured)
+  // Held inputs are NOT dropped: keys/pointers stay registered, so a
+  // climb/fire held through pause resumes the moment you unpause.
+  // (Pause-menu clicks never enter `pointers`, so they can't leak in.)
 }
 
 // --- screenshot staging (?shot=title|play|boss|clear|end) ---
@@ -62,7 +75,7 @@ function stageShot(name) {
   game.levelIdx = 1; // Clock-Tower Town reads best vs the concept
   game.shotLv = 3; game.option = true; game.score = 12400;
   game.chain = 14; game.chainTimer = 2; game.kills = 23; game.ringsGot = 8;
-  game.dist = 2600; game.scroll = 2600;
+  game.dist = 2600; game.scroll = 2600; game.levelBanner = 0;
   game.courier.y = 262;
   const foe = (kind, x, y, hp) => game.foes.push({
     kind, x, y, baseY: y, hp, maxHp: hp, r: kind === 'tank' ? 42 : 30,
@@ -76,27 +89,36 @@ function stageShot(name) {
   if (name === 'boss') {
     game.foes = game.foes.slice(0, 2);
     game.dist = LEVELS[1].len; game.bossSpawned = true;
-    game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 210, maxHp: 340,
+    game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 830, maxHp: 1350,
       r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, phase: 1, dash: 0, flash: 0 };
     game.eshots.push({ x: 560, y: 210, vx: -200, vy: 30, r: 9, grazed: false });
     game.eshots.push({ x: 610, y: 300, vx: -210, vy: -24, r: 9, grazed: false });
   }
+  if (name === 'respawn') { // boss-checkpoint respawn banner vs boss pill
+    game.dist = LEVELS[1].len; game.bossSpawned = true; game.respawnBanner = 1.9;
+    game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 1350, maxHp: 1350,
+      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, phase: 1, dash: 0, flash: 0 };
+  }
+  if (name === 'level') { game.levelBanner = 2.4; game.dist = 120; game.foes = []; game.rings = []; }
   if (name === 'clear' || name === 'end') {
     game.foes = []; game.bullets = []; game.capsules = [];
     game.clearStats = { level: name === 'end' ? 3 : 2, score: 38600, kills: 61,
       rings: 14, graze: 19, bestChain: 32, hull: 4, final: name === 'end' };
     game.score = 38600;
-    if (name === 'end') game.levelIdx = 2;
+    if (name === 'end') { game.levelIdx = 2; ui.newBest = true; ui.best = 38600; }
+    game.dist = LEVELS[game.levelIdx].len; // boss beaten = goal reached
     game.mode = name === 'end' ? 'win' : 'clear';
   }
 }
+if (params.get('touch') === '1') ui.touchSeen = true; // screenshot staging
 const shot = params.get('shot');
 if (shot) stageShot(shot);
 
 // --- input ---
 const keys = new Set();
 const pointers = new Map(); // id -> {x,y,role}
-let bombQueued = false, confirmQueued = false;
+let bombUntil = 0, confirmQueued = false;
+const queueBomb = () => { bombUntil = performance.now() + 950; }; // input buffer
 
 const toGame = (e) => {
   const r = canvas.getBoundingClientRect();
@@ -117,6 +139,7 @@ function pressConfirm() {
 
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  if (e.pointerType === 'touch') ui.touchSeen = true; // reveals FIRE/BOMB
   unlockAudio(); startMusic();
   const p = toGame(e);
   if (inRect(p, UI.lang)) { toggleLang(); return; }
@@ -134,16 +157,17 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (game.mode === 'play' && inRect(p, UI.pauseBtn)) { setPaused(true); return; }
+  if (game.mode === 'play' && inRect(p, UI.muteBtn)) { toggleMute(); return; }
   if (game.mode !== 'play') {
     if (game.mode === 'continue' && inRect(p, UI.titleBtn)) { game.mode = 'title'; return; }
     if (inRect(p, UI.confirm)) pressConfirm();
     return;
   }
   let role = 'climb';
-  if (inCircle(p, UI.fire)) role = 'fire';
-  else if (inCircle(p, UI.bomb)) { role = 'bomb'; bombQueued = true; }
+  if (ui.touchSeen && inCircle(p, UI.fire)) role = 'fire';
+  else if (ui.touchSeen && inCircle(p, UI.bomb)) { role = 'bomb'; queueBomb(); }
   pointers.set(e.pointerId, { ...p, role });
-  canvas.setPointerCapture?.(e.pointerId);
+  try { canvas.setPointerCapture?.(e.pointerId); } catch { /* synthetic/inactive pointer */ }
 });
 canvas.addEventListener('pointermove', (e) => {
   const cur = pointers.get(e.pointerId);
@@ -156,16 +180,17 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
-  if (e.repeat) return;
-  keys.add(e.code);
+  keys.add(e.code); // before the repeat guard: a key held through a
+  if (e.repeat) return; // blur/pause re-registers instead of being lost
   unlockAudio(); startMusic();
   if (e.code === 'KeyL') toggleLang();
+  if (e.code === 'KeyM') toggleMute();
   if (e.code === 'KeyT' && game.mode === 'continue') game.mode = 'title';
   if ((e.code === 'KeyP' || e.code === 'Escape') && game.mode === 'play') setPaused(!ui.paused);
   if (ui.paused && e.code === 'Enter') setPaused(false);
   if (ui.paused && e.code === 'KeyR') { restartLevel(game); setPaused(false); }
   if (ui.paused && (e.code === 'KeyT' || e.code === 'KeyQ')) { game.mode = 'title'; setPaused(false); }
-  if (e.code === 'KeyX' || e.code === 'KeyK') bombQueued = true;
+  if (e.code === 'KeyX' || e.code === 'KeyK') queueBomb();
   if (e.code === 'Enter' || (e.code === 'Space' && game.mode !== 'play')) pressConfirm();
   if (game.mode === 'title' && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
     ui.difficulty = ['easy', 'normal', 'hard'][Number(e.code.slice(-1)) - 1];
@@ -174,16 +199,45 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 
+// --- gamepad (standard mapping): stick/dpad climb+throttle, A/X fire,
+// B/Y bomb, Start pause/confirm. Polled every frame, so held pad inputs
+// survive pause exactly like held keys. ---
+const pad = { climb: false, throttle: 0, fire: false, connected: false };
+let padPrev = [];
+function pollGamepad() {
+  pad.climb = false; pad.throttle = 0; pad.fire = false; pad.connected = false;
+  let gp = null;
+  try { gp = (navigator.getGamepads?.() || []).find((g) => g && g.connected); } catch { gp = null; }
+  if (!gp) { padPrev = []; return; }
+  pad.connected = true;
+  const btn = (i) => !!gp.buttons?.[i]?.pressed;
+  const edge = (i) => btn(i) && !padPrev[i];
+  const ax = gp.axes?.[0] || 0, ay = gp.axes?.[1] || 0;
+  pad.climb = ay < -0.35 || btn(12); // stick up / dpad up
+  pad.throttle = (ax > 0.35 || btn(15) ? 1 : 0) - (ax < -0.35 || btn(14) ? 1 : 0);
+  pad.fire = btn(0) || btn(2); // A / X
+  if ([0, 1, 2, 3, 9].some(edge)) { unlockAudio(); startMusic(); }
+  if (edge(1) || edge(3)) { if (game.mode === 'play' && !ui.paused) queueBomb(); } // B / Y
+  if (edge(9)) { // Start: pause in play, confirm elsewhere
+    if (game.mode === 'play') setPaused(!ui.paused);
+    else pressConfirm();
+  }
+  if (edge(0) && game.mode !== 'play') pressConfirm(); // A confirms menus
+  else if (edge(0) && ui.paused) setPaused(false);
+  padPrev = (gp.buttons || []).map((b) => !!b.pressed);
+}
+
 function readInput() {
   const roles = new Set([...pointers.values()].map((p) => p.role));
   const mouseClimb = roles.has('climb');
   return {
-    climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb,
-    throttle: (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)
-            - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0),
+    climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb || pad.climb,
+    throttle: Math.max(-1, Math.min(1,
+      (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)
+      - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) + pad.throttle)),
     // mouse/touch hold on the field climbs AND fires; FIRE button fires only
-    fire: keys.has('Space') || keys.has('KeyJ') || roles.has('fire') || mouseClimb,
-    bomb: bombQueued,
+    fire: keys.has('Space') || keys.has('KeyJ') || roles.has('fire') || mouseClimb || pad.fire,
+    bomb: performance.now() < bombUntil,
     confirm: confirmQueued,
   };
 }
@@ -192,6 +246,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && game.mode === 'play' && !ui.paused) setPaused(true);
 });
 addEventListener('blur', () => {
+  keys.clear(); // keyup can be missed while unfocused; a still-held key
+  // re-registers via key-repeat on refocus, so resume keeps held inputs
   if (game.mode === 'play' && !ui.paused) setPaused(true);
 });
 
@@ -201,9 +257,12 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  if (!shot) pollGamepad();
+  setMusicIntensity(game.boss?.entered ? (game.boss.phase >= 2 ? 2 : 1) : 0);
   if (!ui.paused) ui.time += dt;
   if (!ui.paused && !shot) {
     acc += dt;
+    const bombsBefore = game.bombs;
     const input = readInput();
     let guard = 0;
     while (acc >= 1 / 60 && guard++ < 6) {
@@ -211,11 +270,15 @@ function frame(now) {
       acc -= 1 / 60;
       input.bomb = false; input.confirm = false;
     }
-    bombQueued = false; confirmQueued = false;
+    if (game.bombs < bombsBefore) bombUntil = 0; // buffered bomb consumed
+    confirmQueued = false;
     for (const ev of game.events.splice(0)) playEvent(ev);
     if ((game.mode === 'win' || game.mode === 'over') && savedBestFor !== `${game.mode}:${game.score}`) {
       savedBestFor = `${game.mode}:${game.score}`;
-      if (game.score > ui.best) { ui.best = game.score; store.set('pp_best', String(ui.best)); }
+      if (game.score > ui.best) {
+        ui.best = game.score; ui.newBest = true;
+        store.set('pp_best', String(ui.best));
+      }
     }
     if (game.mode === 'title') game.scroll += dt * 26; // gentle backdrop drift
   }
@@ -232,7 +295,9 @@ window.__paperPost = () => ({
   lives: game.lives, respawns: game.respawns, continues: game.continues,
   courierY: Math.round(game.courier.y), vy: Math.round(game.courier.vy),
   lang: ui.lang, difficulty: ui.difficulty, paused: ui.paused, dist: Math.round(game.dist),
+  muted: ui.muted, touchSeen: ui.touchSeen, newBest: ui.newBest, best: ui.best,
+  pad: { ...pad }, pointers: pointers.size,
 });
 
 // Debug handle for headless respawn/checkpoint verification.
-window.__paperPostDebug = { game, hurtCourier };
+window.__paperPostDebug = { game, hurtCourier, musicState };

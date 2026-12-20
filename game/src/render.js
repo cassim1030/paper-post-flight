@@ -17,9 +17,10 @@ export const STR = {
   en: {
     sub: 'The fox courier vs. the ink thieves', start: 'TAKE OFF',
     how: ['HOLD ↑/W/mouse/touch — climb · RELEASE — glide down',
-          '←→ throttle · SPACE/J/click — stamps · X/K — bomb · P — pause',
+          '←→ throttle · SPACE/J stamps · X/K bomb · P pause · M mute',
+          'Gamepad: stick/dpad fly · A/X fire · B/Y bomb · Start pause',
           'P capsules power up · stamp rings · graze ink for CHAIN',
-          'Shot down? Respawn in THIS town (boss checkpoint) — never back to Lv1',
+          'Shot down? Respawn in THIS town — never back to Lv1',
           'Beat all 3 town bosses — MISSION COMPLETE!'],
     score: 'SCORE', level: 'LEVEL', shot: 'SHOT', chain: 'CHAIN',
     warning: 'WARNING', warnSub: 'a huge ink signature approaches…',
@@ -32,12 +33,13 @@ export const STR = {
     core: 'hit the glowing stamp-seal core ×2',
     respawn: 'BACK IN THE AIR!', respawnSub: 'respawned in this town — keep going',
     cont: 'CONTINUE?', contSub: 'Keep flying THIS town — no return to Level 1',
-    contBtn: 'CONTINUE HERE ▶', toTitle: 'TITLE', lives: 'LIVES',
+    contBtn: 'CONTINUE HERE ▶', toTitle: 'TITLE', lives: 'LIVES', newBest: '★ NEW BEST! ★',
   },
   zh: {
     sub: '狐狸郵差大戰偷信的墨水怪', start: '起飛送件',
     how: ['按住 ↑/W/滑鼠/觸控 — 爬升 · 放開 — 滑翔下降',
-          '←→ 油門 · SPACE/J/點擊 — 射擊 · X/K — 炸彈 · P — 暫停',
+          '←→ 油門 · SPACE/J 射擊 · X/K 炸彈 · P 暫停 · M 靜音',
+          '手把：搖桿/十字鍵飛行 · A/X 射擊 · B/Y 炸彈 · Start 暫停',
           '撿 P 膠囊強化 · 穿郵戳環 · 擦彈累積 CHAIN 連鎖',
           '被擊落在本鎮重生（BOSS 檢查點），絕不回第一關',
           '擊敗三座郵鎮 BOSS — MISSION COMPLETE！'],
@@ -52,7 +54,7 @@ export const STR = {
     core: '打發光的郵戳核心 ×2 傷害',
     respawn: '重新出發！', respawnSub: '在本鎮重生，繼續送件',
     cont: '繼續送件？', contSub: '留在本鎮繼續，絕不回第一關',
-    contBtn: '在本鎮繼續 ▶', toTitle: '回標題', lives: '生命',
+    contBtn: '在本鎮繼續 ▶', toTitle: '回標題', lives: '生命', newBest: '★ 新紀錄！ ★',
   },
 };
 
@@ -89,6 +91,7 @@ export const UI = {
   bomb: { x: 772, y: 474, r: 37 },
   titleBtn: { x: 395, y: 502, w: 170, h: 34 },
   pauseBtn: { x: 884, y: 58, w: 62, h: 42 },
+  muteBtn: { x: 796, y: 58, w: 76, h: 42 },
   resume: { x: 350, y: 252, w: 260, h: 52 },
   restartLv: { x: 350, y: 318, w: 260, h: 52 },
   quitTitle: { x: 350, y: 384, w: 260, h: 52 },
@@ -213,25 +216,48 @@ function drawEntities(ctx, g, t) {
       ctx.fillStyle = `rgba(255,255,255,${(b.flash - 0.3) * 0.55})`;
       ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
     }
-    if (b.entered) { // glowing stamp-seal weak core
+    if (b.entered) { // glowing stamp-seal weak core — must read at a glance
       const core = BOSS_CORE[b.kind];
       const cx = b.x + core.dx, cy = b.y + core.dy;
-      const pulse = 1 + Math.sin(t * 6) * 0.14;
-      const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 46 * pulse);
-      glow.addColorStop(0, 'rgba(250,240,202,.95)');
-      glow.addColorStop(0.45, 'rgba(247,127,0,.65)');
+      const pulse = 1 + Math.sin(t * 6) * 0.16;
+      const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 62 * pulse);
+      glow.addColorStop(0, 'rgba(255,255,255,.98)');
+      glow.addColorStop(0.35, 'rgba(250,240,202,.9)');
+      glow.addColorStop(0.65, 'rgba(247,127,0,.55)');
       glow.addColorStop(1, 'rgba(247,127,0,0)');
-      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, 46 * pulse, 0, 7); ctx.fill();
-      sprite(ctx, 'ring', cx, cy, 44 * pulse, t * 1.6);
+      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, 62 * pulse, 0, 7); ctx.fill();
+      sprite(ctx, 'ring', cx, cy, 56 * pulse, t * 1.6);
+      ctx.save();
+      // expanding sonar ring + solid white target ring + rotating ticks
+      const sonar = (t * 1.4) % 1;
+      ctx.strokeStyle = `rgba(255,209,102,${0.85 * (1 - sonar)})`; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(cx, cy, 24 + sonar * 34, 0, 7); ctx.stroke();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx, cy, 23 * pulse, 0, 7); ctx.stroke();
+      ctx.strokeStyle = '#e63946'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      for (let i = 0; i < 4; i++) {
+        const a = t * 2.2 + i * Math.PI / 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * 30, cy + Math.sin(a) * 30);
+        ctx.lineTo(cx + Math.cos(a) * 40, cy + Math.sin(a) * 40);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   }
   for (const s of g.bullets) sprite(ctx, 'stamp', s.x, s.y, 27, s.rot);
   for (const s of g.eshots) {
-    ctx.fillStyle = '#17121f';
-    ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, 7); ctx.fill();
-    ctx.strokeStyle = '#6b4a8a'; ctx.lineWidth = 2.5; ctx.stroke();
-    ctx.fillStyle = 'rgba(250,240,202,.9)';
-    ctx.beginPath(); ctx.arc(s.x - 3, s.y - 3, 2.6, 0, 7); ctx.fill();
+    // Saturated magenta core inside a thick near-black outline: the dark
+    // rim separates it from pale clouds, the hot core from the dark sky.
+    const pulse = 1 + Math.sin(t * 10 + s.x * 0.05) * 0.08;
+    ctx.fillStyle = 'rgba(230,0,126,.28)';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 14 * pulse, 0, 7); ctx.fill();
+    ctx.fillStyle = '#140f1e';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 10.5 * pulse, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ff2e88';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 7 * pulse, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(s.x - 2.2, s.y - 2.2, 2.4, 0, 7); ctx.fill();
   }
   // courier + option paper planes
   const c = g.courier;
@@ -271,9 +297,9 @@ function heart(ctx, x, y, s, on) {
 function drawHud(ctx, g, ui, S) {
   ctx.fillStyle = 'rgba(20,15,12,.55)';
   ctx.fillRect(0, 0, VIEW_W, 58);
-  text(ctx, `${S.score} ${g.score.toLocaleString()}`, 18, 21, 21, PAL.hero, 'left');
+  text(ctx, `${S.score} ${g.score.toLocaleString()}`, 18, 18, 21, PAL.hero, 'left');
   const lv = LEVELS[g.levelIdx];
-  text(ctx, `${S.level} ${lv.id} · ${ui.lang === 'zh' ? lv.nameZh : lv.nameEn}`, 18, 44, 15, PAL.brass, 'left');
+  text(ctx, `${S.level} ${lv.id} · ${ui.lang === 'zh' ? lv.nameZh : lv.nameEn}`, 18, 39, 14, PAL.brass, 'left');
   for (let i = 0; i < g.diff.hull; i++) heart(ctx, 318 + i * 26, 20, 1.1, i < g.hull);
   sprite(ctx, 'hero', 322, 44, 34);
   text(ctx, `×${Math.max(0, g.lives)}`, 344, 44, 16, PAL.hero, 'left');
@@ -286,26 +312,38 @@ function drawHud(ctx, g, ui, S) {
     ctx.fillStyle = PAL.accent;
     ctx.fillRect(668, 35, 148 * Math.max(0, g.chainTimer / 2.6), 6);
   }
-  // route progress to the boss (left, under level name)
-  ctx.fillStyle = 'rgba(250,240,202,.28)'; ctx.fillRect(18, 53, 250, 4);
+  // route progress + distance/goal (same numbers the bar shows; dist is
+  // capped at the goal so the boss fight reads "560 / 560m", never over)
+  const frac = Math.min(1, g.dist / lv.len);
+  ctx.fillStyle = 'rgba(250,240,202,.28)'; ctx.fillRect(18, 52, 150, 4);
   ctx.fillStyle = PAL.brass;
-  ctx.fillRect(18, 53, 250 * Math.min(1, g.dist / lv.len), 4);
-  sprite(ctx, 'option', 18 + 250 * Math.min(1, g.dist / lv.len), 53, 24);
+  ctx.fillRect(18, 52, 150 * frac, 4);
+  sprite(ctx, 'option', 18 + 150 * frac, 52, 20);
+  text(ctx, `${Math.floor(Math.min(g.dist, lv.len) / 10)} / ${lv.len / 10}m`, 180, 52, 13, PAL.brass, 'left');
   button(ctx, UI.lang, ui.lang === 'zh' ? 'EN' : '中文', false, 19);
-  if (g.mode === 'play') button(ctx, UI.pauseBtn, '❚❚', false, 20);
+  if (g.mode === 'play') {
+    button(ctx, UI.pauseBtn, '❚❚', false, 20);
+    button(ctx, UI.muteBtn, ui.muted ? 'M:OFF' : 'M:ON', !!ui.muted, 16);
+  }
 
   const b = g.boss;
   if (b && b.entered) {
+    // Name / HP bar / core hint live in one pill below the HUD strip
+    // (HUD ends y58, pill y64-140) so none of them can overlap the HUD,
+    // each other, or pale clouds behind them.
+    panel(ctx, 215, 64, 530, 76, 0.55);
     const name = ui.lang === 'zh' ? lv.bossZh : lv.bossEn;
     text(ctx, `${name}${b.phase === 2 ? '  ⚠' : ''}`, 480, 82, 23, '#ffb3a0');
     ctx.fillStyle = 'rgba(20,15,12,.75)'; ctx.fillRect(230, 96, 500, 17);
     ctx.strokeStyle = PAL.brass; ctx.lineWidth = 2; ctx.strokeRect(230, 96, 500, 17);
-    const frac = Math.max(0, b.hp / b.maxHp);
-    ctx.fillStyle = frac > 0.5 ? PAL.accent : '#e63946';
-    ctx.fillRect(232, 98, 496 * frac, 13);
+    const hpFrac = Math.max(0, b.hp / b.maxHp);
+    ctx.fillStyle = hpFrac > 0.5 ? PAL.accent : '#e63946';
+    ctx.fillRect(232, 98, 496 * hpFrac, 13);
     text(ctx, S.core, 480, 128, 14, PAL.hero);
   }
-  // touch controls (always visible, translucent on desktop)
+  // Touch controls appear only after the first touch pointer, so desktop
+  // play (and the clear/win panels) stay clean.
+  if (g.mode !== 'play' || !ui.touchSeen) return;
   for (const [btn, label] of [[UI.fire, S.fire], [UI.bomb, S.bomb]]) {
     ctx.save();
     ctx.fillStyle = 'rgba(74,50,34,.55)';
@@ -359,8 +397,8 @@ export function draw(ctx, g, ui) {
     text(ctx, 'PAPER POST', 480, 74, 74, PAL.hero);
     text(ctx, ui.lang === 'zh' ? '紙飛機郵差' : 'THE FOX COURIER', 480, 122, 26, PAL.accent);
     text(ctx, S.sub, 480, 152, 19, PAL.hero);
-    panel(ctx, 168, 268, 624, 130, 0.52);
-    S.how.forEach((line, i) => text(ctx, line, 480, 290 + i * 25, 17, PAL.hero));
+    panel(ctx, 148, 246, 664, 150, 0.52);
+    S.how.forEach((line, i) => text(ctx, line, 480, 267 + i * 23, 17, PAL.hero));
     const diffs = ['easy', 'normal', 'hard'];
     UI.diff.forEach((r, i) => button(ctx, r, S.diff[i], ui.difficulty === diffs[i], 19));
     button(ctx, UI.start, `✉ ${S.start}`, true, 27);
@@ -379,6 +417,15 @@ export function draw(ctx, g, ui) {
       if (g.mode === 'win') text(ctx, S.winSub, 480, 272, 18, PAL.hero);
       else text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn}`, 480, 272, 18, PAL.brass);
       statsLines(ctx, g, S, 312);
+      if (g.mode === 'win' && ui.newBest) {
+        ctx.save(); ctx.translate(648, 142); ctx.rotate(-0.16);
+        ctx.fillStyle = '#e63946'; ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.roundRect(-92, -21, 184, 42, 12); ctx.fill(); ctx.stroke();
+        ctx.restore();
+        ctx.save(); ctx.translate(648, 142); ctx.rotate(-0.16);
+        text(ctx, S.newBest, 0, 1, 21, '#ffffff');
+        ctx.restore();
+      }
       button(ctx, UI.confirm, g.mode === 'win' ? S.again : S.next, true, 25);
     } else if (g.mode === 'over') {
       ctx.fillStyle = 'rgba(20,15,12,.5)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -389,9 +436,18 @@ export function draw(ctx, g, ui) {
       statsLines(ctx, g, S, 318);
       button(ctx, UI.confirm, S.again, true, 25);
     }
+    if (g.levelBanner > 0 && g.mode === 'play' && !g.boss && g.warning <= 0 && g.respawnBanner <= 0) {
+      // Level banner sits below the HUD strip (ends y58), never over it.
+      panel(ctx, 280, 132, 400, 84, 0.5);
+      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id}`, 480, 160, 38, '#ffd166');
+      text(ctx, ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn, 480, 196, 20, PAL.hero);
+    }
     if (g.respawnBanner > 0 && g.mode === 'play') {
-      text(ctx, S.respawn, 480, 150, 40, '#ffd166');
-      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${S.respawnSub}`, 480, 188, 18, PAL.hero);
+      // Below the boss pill (ends y140) so a boss-checkpoint respawn
+      // banner never covers the boss name/HP bar.
+      panel(ctx, 260, 148, 440, 76, 0.5);
+      text(ctx, S.respawn, 480, 174, 36, '#ffd166');
+      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${S.respawnSub}`, 480, 206, 17, PAL.hero);
     }
     if (g.mode === 'continue') {
       ctx.fillStyle = 'rgba(20,15,12,.55)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);

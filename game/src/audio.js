@@ -1,7 +1,7 @@
 // PAPER POST — synthesized WebAudio SFX + a warm music-box loop.
 // No audio files; everything is oscillators/noise, unlocked on first input.
 
-let actx = null, master = null, musicTimer = null, stepIdx = 0, muted = false;
+let actx = null, master = null, musicTimer = null, stepIdx = 0, muted = false, intensity = 0;
 
 export function unlockAudio() {
   if (actx) { if (actx.state === 'suspended') actx.resume().catch(() => {}); return; }
@@ -70,15 +70,30 @@ export function playEvent(name) {
 // Gentle postal music-box: pentatonic arpeggio over a soft bass.
 const MELODY = [659, 784, 880, 784, 659, 587, 659, 523, 587, 659, 784, 880, 1046, 880, 784, 659];
 const BASS = [131, 98, 110, 98];
+// 0 = postal stroll, 1 = boss duel, 2 = boss phase 2. Same music-box
+// melody, but tempo lifts and harmony/bass layers stack in.
+export function setMusicIntensity(n) { intensity = Math.max(0, Math.min(2, n | 0)); }
+export function musicState() { return { intensity, muted, ctx: actx ? actx.state : 'none', playing: !!musicTimer }; }
 export function startMusic() {
   if (!actx || musicTimer) return;
-  musicTimer = setInterval(() => {
+  const tick = () => {
+    musicTimer = setTimeout(tick, intensity === 2 ? 212 : intensity === 1 ? 238 : 285);
     if (!actx || actx.state !== 'running' || muted) return;
     const i = stepIdx++;
-    tone(MELODY[i % MELODY.length], 0.34, 'sine', 0.13);
+    const f = MELODY[i % MELODY.length];
+    tone(f, 0.34, 'sine', 0.13);
     if (i % 4 === 0) tone(BASS[(i / 4) % BASS.length | 0], 1.1, 'triangle', 0.16);
-  }, 285);
+    if (intensity >= 1) {
+      tone(f * 1.5, 0.22, 'triangle', 0.055); // harmony fifth
+      if (i % 2 === 0) tone(BASS[(i / 2) % BASS.length | 0] * 2, 0.3, 'triangle', 0.07);
+    }
+    if (intensity >= 2) {
+      tone(f * 2, 0.18, 'sine', 0.045, null, 0.08); // music-box echo
+      if (i % 4 === 2) tone(98, 0.32, 'triangle', 0.15); // low pulse
+    }
+  };
+  tick();
 }
 export function stopMusic() {
-  if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+  if (musicTimer) { clearTimeout(musicTimer); musicTimer = null; }
 }

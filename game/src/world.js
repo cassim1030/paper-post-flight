@@ -18,17 +18,17 @@ export const DIFFS = {
 export const LEVELS = [
   { id: 1, len: 5200, sky: 0,
     nameEn: 'Postbox Village', nameZh: '郵筒村上空',
-    bossKind: 'inkking', bossEn: 'INK KING', bossZh: '墨水大王', bossHp: 250,
+    bossKind: 'inkking', bossEn: 'INK KING', bossZh: '墨水大王', bossHp: 1100,
     isles: ['isle-postbox', 'isle-windmill', 'isle-cottage', 'isle-balloon'],
     foes: ['imp', 'imp', 'bat'] },
   { id: 2, len: 5600, sky: 1,
     nameEn: 'Clock-Tower Town', nameZh: '鐘樓郵鎮',
-    bossKind: 'envelope', bossEn: 'ENVELOPE KING', bossZh: '信封大王', bossHp: 340,
+    bossKind: 'envelope', bossEn: 'ENVELOPE KING', bossZh: '信封大王', bossHp: 1350,
     isles: ['isle-clock', 'isle-balloon', 'isle-postbox', 'isle-lighthouse'],
     foes: ['imp', 'bat', 'bat', 'tank'] },
   { id: 3, len: 6000, sky: 2,
     nameEn: 'Lighthouse Post Office', nameZh: '燈塔郵局',
-    bossKind: 'owl', bossEn: 'CLOCK POSTMASTER', bossZh: '鐘樓郵局長', bossHp: 440,
+    bossKind: 'owl', bossEn: 'CLOCK POSTMASTER', bossZh: '鐘樓郵局長', bossHp: 1500,
     isles: ['isle-lighthouse', 'isle-clock', 'isle-windmill', 'isle-clock'],
     foes: ['bat', 'imp', 'tank', 'bat'] },
 ];
@@ -68,7 +68,7 @@ export function createGame(seed = 1, difficulty = 'normal') {
     foes: [], bullets: [], eshots: [], rings: [], capsules: [], fx: [],
     boss: null, warning: 0, bossSpawned: false,
     waveAt: 500, ringAt: 900, killsSinceCapsule: 0,
-    hitstop: 0, flash: 0, shake: 0, endReason: '',
+    hitstop: 0, flash: 0, shake: 0, endReason: '', levelBanner: 0,
     events: [], rng: mulberry(seed * 2654435761),
     clearStats: null,
   };
@@ -79,6 +79,7 @@ export function startRun(g) {
   const fresh = createGame(g.seed, g.difficulty);
   Object.assign(g, fresh);
   g.hull = g.diff.hull;
+  g.levelBanner = 2.4;
   g.mode = 'play';
   return g;
 }
@@ -92,6 +93,7 @@ function nextLevel(g) {
   g.lives = Math.min(3, g.lives + 1);
   g.bombs = Math.min(5, g.bombs + 1);
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.2;
+  g.levelBanner = 2.4;
   g.mode = 'play';
 }
 
@@ -155,8 +157,25 @@ function spawnBoss(g) {
   g.bossSpawned = true;
 }
 
+// Phase-2 ring burst: a full ink ring with a gap aimed at the courier,
+// so it reads as a pattern to thread, not a wall. Slower than aimed ink.
+function ringBurst(g) {
+  const b = g.boss, c = g.courier;
+  const aimed = Math.atan2(c.y - b.y, c.x - b.x);
+  const off = g.rng() * Math.PI * 2;
+  const spd = 165 * g.diff.shotSpeed;
+  for (let i = 0; i < 16; i++) {
+    const ang = off + i / 16 * Math.PI * 2;
+    let d = Math.abs(((ang - aimed) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+    if (d < 0.42) continue; // gap facing the player
+    g.eshots.push({ x: b.x - 30, y: b.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, r: 9, grazed: false });
+  }
+  g.events.push('espit');
+}
+
 function bossAttack(g) {
   const b = g.boss, c = g.courier;
+  if (b.phase >= 2 && g.rng() < 0.25) { ringBurst(g); return; }
   const spd = 235 * g.diff.shotSpeed;
   const aimed = Math.atan2(c.y - b.y, c.x - b.x);
   const fire = (ang, s = spd) => g.eshots.push({
@@ -187,7 +206,9 @@ function hurt(g) {
   g.shake = 0.35; g.hitstop = Math.max(g.hitstop, 0.06);
   burst(g, c.x, c.y, 'boom', 0.8);
   g.events.push('hurt');
-  if (g.shotLv > 1) g.shotLv--; // dropping a stamp level stings, not fatal
+  // Dropping a stamp level stings, but floor at Lv2: with ~10s bosses a
+  // drop to single-shot is a death spiral (measured: validator timeouts).
+  if (g.shotLv > 2) g.shotLv--;
   if (g.hull <= 0) die(g);
 }
 
@@ -210,7 +231,12 @@ export function respawn(g) {
   g.bombs = Math.max(g.bombs, 2);
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 2.5;
   g.boss = null;
-  if (atBoss) { g.dist = LEVELS[g.levelIdx].len; g.bossSpawned = true; g.warning = 1.4; }
+  if (atBoss) {
+    g.dist = LEVELS[g.levelIdx].len; g.bossSpawned = true; g.warning = 1.4;
+    // Checkpoint power floor: re-entering a ~10s boss at single-shot is a
+    // death spiral, not a challenge (validator death-loops measured).
+    g.shotLv = Math.max(g.shotLv, 2); g.option = true;
+  }
   else { g.dist = 0; g.waveAt = 600; g.ringAt = 1000; g.warning = 0; }
   g.respawnBanner = 1.9;
   g.mode = 'play';
@@ -261,6 +287,7 @@ export function step(g, input, dt) {
   if (g.hitstop > 0) { g.hitstop -= dt; return; }
   g.time += dt;
   g.respawnBanner = Math.max(0, g.respawnBanner - dt);
+  g.levelBanner = Math.max(0, (g.levelBanner || 0) - dt);
   const c = g.courier, lv = LEVELS[g.levelIdx];
   g.flash = Math.max(0, g.flash - dt * 2.4);
   g.shake = Math.max(0, g.shake - dt);
@@ -287,7 +314,7 @@ export function step(g, input, dt) {
     g.eshots = [];
     for (const f of g.foes) { f.hp -= 70; if (f.hp <= 0) killFoe(g, f); }
     g.foes = g.foes.filter((f) => f.hp > 0);
-    if (g.boss && g.boss.entered) damageBoss(g, 55, false);
+    if (g.boss && g.boss.entered) damageBoss(g, Math.max(55, Math.round(g.boss.maxHp * 0.07)), false);
     g.events.push('bomb');
     if (g.mode !== 'play') return;
   }
@@ -444,6 +471,7 @@ function damageBoss(g, dmg, onCore) {
   if (onCore) { bumpChain(g); addScore(g, 30); }
   if (b.phase === 1 && b.hp <= b.maxHp * 0.5) {
     b.phase = 2; g.events.push('phase'); g.shake = Math.max(g.shake, 0.25);
+    ringBurst(g); // phase-2 opener: ring burst announces the new pattern
     burst(g, b.x, b.y, 'boom', 1.6);
   }
   if (b.hp <= 0) {
@@ -473,7 +501,7 @@ export function restartLevel(g) {
   g.hull = g.diff.hull; g.bombs = Math.max(g.bombs, 2);
   g.chain = 0; g.chainTimer = 0;
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.5;
-  g.respawnBanner = 0;
+  g.respawnBanner = 0; g.levelBanner = 2.4;
   g.mode = 'play';
   g.events.push('respawn');
 }

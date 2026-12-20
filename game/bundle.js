@@ -22,17 +22,17 @@ const DIFFS = {
 const LEVELS = [
   { id: 1, len: 5200, sky: 0,
     nameEn: 'Postbox Village', nameZh: '郵筒村上空',
-    bossKind: 'inkking', bossEn: 'INK KING', bossZh: '墨水大王', bossHp: 250,
+    bossKind: 'inkking', bossEn: 'INK KING', bossZh: '墨水大王', bossHp: 1100,
     isles: ['isle-postbox', 'isle-windmill', 'isle-cottage', 'isle-balloon'],
     foes: ['imp', 'imp', 'bat'] },
   { id: 2, len: 5600, sky: 1,
     nameEn: 'Clock-Tower Town', nameZh: '鐘樓郵鎮',
-    bossKind: 'envelope', bossEn: 'ENVELOPE KING', bossZh: '信封大王', bossHp: 340,
+    bossKind: 'envelope', bossEn: 'ENVELOPE KING', bossZh: '信封大王', bossHp: 1350,
     isles: ['isle-clock', 'isle-balloon', 'isle-postbox', 'isle-lighthouse'],
     foes: ['imp', 'bat', 'bat', 'tank'] },
   { id: 3, len: 6000, sky: 2,
     nameEn: 'Lighthouse Post Office', nameZh: '燈塔郵局',
-    bossKind: 'owl', bossEn: 'CLOCK POSTMASTER', bossZh: '鐘樓郵局長', bossHp: 440,
+    bossKind: 'owl', bossEn: 'CLOCK POSTMASTER', bossZh: '鐘樓郵局長', bossHp: 1500,
     isles: ['isle-lighthouse', 'isle-clock', 'isle-windmill', 'isle-clock'],
     foes: ['bat', 'imp', 'tank', 'bat'] },
 ];
@@ -72,7 +72,7 @@ function createGame(seed = 1, difficulty = 'normal') {
     foes: [], bullets: [], eshots: [], rings: [], capsules: [], fx: [],
     boss: null, warning: 0, bossSpawned: false,
     waveAt: 500, ringAt: 900, killsSinceCapsule: 0,
-    hitstop: 0, flash: 0, shake: 0, endReason: '',
+    hitstop: 0, flash: 0, shake: 0, endReason: '', levelBanner: 0,
     events: [], rng: mulberry(seed * 2654435761),
     clearStats: null,
   };
@@ -83,6 +83,7 @@ function startRun(g) {
   const fresh = createGame(g.seed, g.difficulty);
   Object.assign(g, fresh);
   g.hull = g.diff.hull;
+  g.levelBanner = 2.4;
   g.mode = 'play';
   return g;
 }
@@ -96,6 +97,7 @@ function nextLevel(g) {
   g.lives = Math.min(3, g.lives + 1);
   g.bombs = Math.min(5, g.bombs + 1);
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.2;
+  g.levelBanner = 2.4;
   g.mode = 'play';
 }
 
@@ -159,8 +161,25 @@ function spawnBoss(g) {
   g.bossSpawned = true;
 }
 
+// Phase-2 ring burst: a full ink ring with a gap aimed at the courier,
+// so it reads as a pattern to thread, not a wall. Slower than aimed ink.
+function ringBurst(g) {
+  const b = g.boss, c = g.courier;
+  const aimed = Math.atan2(c.y - b.y, c.x - b.x);
+  const off = g.rng() * Math.PI * 2;
+  const spd = 165 * g.diff.shotSpeed;
+  for (let i = 0; i < 16; i++) {
+    const ang = off + i / 16 * Math.PI * 2;
+    let d = Math.abs(((ang - aimed) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+    if (d < 0.42) continue; // gap facing the player
+    g.eshots.push({ x: b.x - 30, y: b.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, r: 9, grazed: false });
+  }
+  g.events.push('espit');
+}
+
 function bossAttack(g) {
   const b = g.boss, c = g.courier;
+  if (b.phase >= 2 && g.rng() < 0.25) { ringBurst(g); return; }
   const spd = 235 * g.diff.shotSpeed;
   const aimed = Math.atan2(c.y - b.y, c.x - b.x);
   const fire = (ang, s = spd) => g.eshots.push({
@@ -191,7 +210,9 @@ function hurt(g) {
   g.shake = 0.35; g.hitstop = Math.max(g.hitstop, 0.06);
   burst(g, c.x, c.y, 'boom', 0.8);
   g.events.push('hurt');
-  if (g.shotLv > 1) g.shotLv--; // dropping a stamp level stings, not fatal
+  // Dropping a stamp level stings, but floor at Lv2: with ~10s bosses a
+  // drop to single-shot is a death spiral (measured: validator timeouts).
+  if (g.shotLv > 2) g.shotLv--;
   if (g.hull <= 0) die(g);
 }
 
@@ -214,7 +235,12 @@ function respawn(g) {
   g.bombs = Math.max(g.bombs, 2);
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 2.5;
   g.boss = null;
-  if (atBoss) { g.dist = LEVELS[g.levelIdx].len; g.bossSpawned = true; g.warning = 1.4; }
+  if (atBoss) {
+    g.dist = LEVELS[g.levelIdx].len; g.bossSpawned = true; g.warning = 1.4;
+    // Checkpoint power floor: re-entering a ~10s boss at single-shot is a
+    // death spiral, not a challenge (validator death-loops measured).
+    g.shotLv = Math.max(g.shotLv, 2); g.option = true;
+  }
   else { g.dist = 0; g.waveAt = 600; g.ringAt = 1000; g.warning = 0; }
   g.respawnBanner = 1.9;
   g.mode = 'play';
@@ -265,6 +291,7 @@ function step(g, input, dt) {
   if (g.hitstop > 0) { g.hitstop -= dt; return; }
   g.time += dt;
   g.respawnBanner = Math.max(0, g.respawnBanner - dt);
+  g.levelBanner = Math.max(0, (g.levelBanner || 0) - dt);
   const c = g.courier, lv = LEVELS[g.levelIdx];
   g.flash = Math.max(0, g.flash - dt * 2.4);
   g.shake = Math.max(0, g.shake - dt);
@@ -291,7 +318,7 @@ function step(g, input, dt) {
     g.eshots = [];
     for (const f of g.foes) { f.hp -= 70; if (f.hp <= 0) killFoe(g, f); }
     g.foes = g.foes.filter((f) => f.hp > 0);
-    if (g.boss && g.boss.entered) damageBoss(g, 55, false);
+    if (g.boss && g.boss.entered) damageBoss(g, Math.max(55, Math.round(g.boss.maxHp * 0.07)), false);
     g.events.push('bomb');
     if (g.mode !== 'play') return;
   }
@@ -448,6 +475,7 @@ function damageBoss(g, dmg, onCore) {
   if (onCore) { bumpChain(g); addScore(g, 30); }
   if (b.phase === 1 && b.hp <= b.maxHp * 0.5) {
     b.phase = 2; g.events.push('phase'); g.shake = Math.max(g.shake, 0.25);
+    ringBurst(g); // phase-2 opener: ring burst announces the new pattern
     burst(g, b.x, b.y, 'boom', 1.6);
   }
   if (b.hp <= 0) {
@@ -477,7 +505,7 @@ function restartLevel(g) {
   g.hull = g.diff.hull; g.bombs = Math.max(g.bombs, 2);
   g.chain = 0; g.chainTimer = 0;
   g.courier.y = 270; g.courier.vy = 0; g.courier.invuln = 1.5;
-  g.respawnBanner = 0;
+  g.respawnBanner = 0; g.levelBanner = 2.4;
   g.mode = 'play';
   g.events.push('respawn');
 }
@@ -487,7 +515,7 @@ function restartLevel(g) {
 // PAPER POST — synthesized WebAudio SFX + a warm music-box loop.
 // No audio files; everything is oscillators/noise, unlocked on first input.
 
-let actx = null, master = null, musicTimer = null, stepIdx = 0, muted = false;
+let actx = null, master = null, musicTimer = null, stepIdx = 0, muted = false, intensity = 0;
 
 function unlockAudio() {
   if (actx) { if (actx.state === 'suspended') actx.resume().catch(() => {}); return; }
@@ -556,17 +584,32 @@ function playEvent(name) {
 // Gentle postal music-box: pentatonic arpeggio over a soft bass.
 const MELODY = [659, 784, 880, 784, 659, 587, 659, 523, 587, 659, 784, 880, 1046, 880, 784, 659];
 const BASS = [131, 98, 110, 98];
+// 0 = postal stroll, 1 = boss duel, 2 = boss phase 2. Same music-box
+// melody, but tempo lifts and harmony/bass layers stack in.
+function setMusicIntensity(n) { intensity = Math.max(0, Math.min(2, n | 0)); }
+function musicState() { return { intensity, muted, ctx: actx ? actx.state : 'none', playing: !!musicTimer }; }
 function startMusic() {
   if (!actx || musicTimer) return;
-  musicTimer = setInterval(() => {
+  const tick = () => {
+    musicTimer = setTimeout(tick, intensity === 2 ? 212 : intensity === 1 ? 238 : 285);
     if (!actx || actx.state !== 'running' || muted) return;
     const i = stepIdx++;
-    tone(MELODY[i % MELODY.length], 0.34, 'sine', 0.13);
+    const f = MELODY[i % MELODY.length];
+    tone(f, 0.34, 'sine', 0.13);
     if (i % 4 === 0) tone(BASS[(i / 4) % BASS.length | 0], 1.1, 'triangle', 0.16);
-  }, 285);
+    if (intensity >= 1) {
+      tone(f * 1.5, 0.22, 'triangle', 0.055); // harmony fifth
+      if (i % 2 === 0) tone(BASS[(i / 2) % BASS.length | 0] * 2, 0.3, 'triangle', 0.07);
+    }
+    if (intensity >= 2) {
+      tone(f * 2, 0.18, 'sine', 0.045, null, 0.08); // music-box echo
+      if (i % 4 === 2) tone(98, 0.32, 'triangle', 0.15); // low pulse
+    }
+  };
+  tick();
 }
 function stopMusic() {
-  if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+  if (musicTimer) { clearTimeout(musicTimer); musicTimer = null; }
 }
 
 
@@ -589,9 +632,10 @@ const STR = {
   en: {
     sub: 'The fox courier vs. the ink thieves', start: 'TAKE OFF',
     how: ['HOLD ↑/W/mouse/touch — climb · RELEASE — glide down',
-          '←→ throttle · SPACE/J/click — stamps · X/K — bomb · P — pause',
+          '←→ throttle · SPACE/J stamps · X/K bomb · P pause · M mute',
+          'Gamepad: stick/dpad fly · A/X fire · B/Y bomb · Start pause',
           'P capsules power up · stamp rings · graze ink for CHAIN',
-          'Shot down? Respawn in THIS town (boss checkpoint) — never back to Lv1',
+          'Shot down? Respawn in THIS town — never back to Lv1',
           'Beat all 3 town bosses — MISSION COMPLETE!'],
     score: 'SCORE', level: 'LEVEL', shot: 'SHOT', chain: 'CHAIN',
     warning: 'WARNING', warnSub: 'a huge ink signature approaches…',
@@ -604,12 +648,13 @@ const STR = {
     core: 'hit the glowing stamp-seal core ×2',
     respawn: 'BACK IN THE AIR!', respawnSub: 'respawned in this town — keep going',
     cont: 'CONTINUE?', contSub: 'Keep flying THIS town — no return to Level 1',
-    contBtn: 'CONTINUE HERE ▶', toTitle: 'TITLE', lives: 'LIVES',
+    contBtn: 'CONTINUE HERE ▶', toTitle: 'TITLE', lives: 'LIVES', newBest: '★ NEW BEST! ★',
   },
   zh: {
     sub: '狐狸郵差大戰偷信的墨水怪', start: '起飛送件',
     how: ['按住 ↑/W/滑鼠/觸控 — 爬升 · 放開 — 滑翔下降',
-          '←→ 油門 · SPACE/J/點擊 — 射擊 · X/K — 炸彈 · P — 暫停',
+          '←→ 油門 · SPACE/J 射擊 · X/K 炸彈 · P 暫停 · M 靜音',
+          '手把：搖桿/十字鍵飛行 · A/X 射擊 · B/Y 炸彈 · Start 暫停',
           '撿 P 膠囊強化 · 穿郵戳環 · 擦彈累積 CHAIN 連鎖',
           '被擊落在本鎮重生（BOSS 檢查點），絕不回第一關',
           '擊敗三座郵鎮 BOSS — MISSION COMPLETE！'],
@@ -624,7 +669,7 @@ const STR = {
     core: '打發光的郵戳核心 ×2 傷害',
     respawn: '重新出發！', respawnSub: '在本鎮重生，繼續送件',
     cont: '繼續送件？', contSub: '留在本鎮繼續，絕不回第一關',
-    contBtn: '在本鎮繼續 ▶', toTitle: '回標題', lives: '生命',
+    contBtn: '在本鎮繼續 ▶', toTitle: '回標題', lives: '生命', newBest: '★ 新紀錄！ ★',
   },
 };
 
@@ -661,6 +706,7 @@ const UI = {
   bomb: { x: 772, y: 474, r: 37 },
   titleBtn: { x: 395, y: 502, w: 170, h: 34 },
   pauseBtn: { x: 884, y: 58, w: 62, h: 42 },
+  muteBtn: { x: 796, y: 58, w: 76, h: 42 },
   resume: { x: 350, y: 252, w: 260, h: 52 },
   restartLv: { x: 350, y: 318, w: 260, h: 52 },
   quitTitle: { x: 350, y: 384, w: 260, h: 52 },
@@ -785,25 +831,48 @@ function drawEntities(ctx, g, t) {
       ctx.fillStyle = `rgba(255,255,255,${(b.flash - 0.3) * 0.55})`;
       ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
     }
-    if (b.entered) { // glowing stamp-seal weak core
+    if (b.entered) { // glowing stamp-seal weak core — must read at a glance
       const core = BOSS_CORE[b.kind];
       const cx = b.x + core.dx, cy = b.y + core.dy;
-      const pulse = 1 + Math.sin(t * 6) * 0.14;
-      const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 46 * pulse);
-      glow.addColorStop(0, 'rgba(250,240,202,.95)');
-      glow.addColorStop(0.45, 'rgba(247,127,0,.65)');
+      const pulse = 1 + Math.sin(t * 6) * 0.16;
+      const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 62 * pulse);
+      glow.addColorStop(0, 'rgba(255,255,255,.98)');
+      glow.addColorStop(0.35, 'rgba(250,240,202,.9)');
+      glow.addColorStop(0.65, 'rgba(247,127,0,.55)');
       glow.addColorStop(1, 'rgba(247,127,0,0)');
-      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, 46 * pulse, 0, 7); ctx.fill();
-      sprite(ctx, 'ring', cx, cy, 44 * pulse, t * 1.6);
+      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, 62 * pulse, 0, 7); ctx.fill();
+      sprite(ctx, 'ring', cx, cy, 56 * pulse, t * 1.6);
+      ctx.save();
+      // expanding sonar ring + solid white target ring + rotating ticks
+      const sonar = (t * 1.4) % 1;
+      ctx.strokeStyle = `rgba(255,209,102,${0.85 * (1 - sonar)})`; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(cx, cy, 24 + sonar * 34, 0, 7); ctx.stroke();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx, cy, 23 * pulse, 0, 7); ctx.stroke();
+      ctx.strokeStyle = '#e63946'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      for (let i = 0; i < 4; i++) {
+        const a = t * 2.2 + i * Math.PI / 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * 30, cy + Math.sin(a) * 30);
+        ctx.lineTo(cx + Math.cos(a) * 40, cy + Math.sin(a) * 40);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   }
   for (const s of g.bullets) sprite(ctx, 'stamp', s.x, s.y, 27, s.rot);
   for (const s of g.eshots) {
-    ctx.fillStyle = '#17121f';
-    ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, 7); ctx.fill();
-    ctx.strokeStyle = '#6b4a8a'; ctx.lineWidth = 2.5; ctx.stroke();
-    ctx.fillStyle = 'rgba(250,240,202,.9)';
-    ctx.beginPath(); ctx.arc(s.x - 3, s.y - 3, 2.6, 0, 7); ctx.fill();
+    // Saturated magenta core inside a thick near-black outline: the dark
+    // rim separates it from pale clouds, the hot core from the dark sky.
+    const pulse = 1 + Math.sin(t * 10 + s.x * 0.05) * 0.08;
+    ctx.fillStyle = 'rgba(230,0,126,.28)';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 14 * pulse, 0, 7); ctx.fill();
+    ctx.fillStyle = '#140f1e';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 10.5 * pulse, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ff2e88';
+    ctx.beginPath(); ctx.arc(s.x, s.y, 7 * pulse, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(s.x - 2.2, s.y - 2.2, 2.4, 0, 7); ctx.fill();
   }
   // courier + option paper planes
   const c = g.courier;
@@ -843,9 +912,9 @@ function heart(ctx, x, y, s, on) {
 function drawHud(ctx, g, ui, S) {
   ctx.fillStyle = 'rgba(20,15,12,.55)';
   ctx.fillRect(0, 0, VIEW_W, 58);
-  text(ctx, `${S.score} ${g.score.toLocaleString()}`, 18, 21, 21, PAL.hero, 'left');
+  text(ctx, `${S.score} ${g.score.toLocaleString()}`, 18, 18, 21, PAL.hero, 'left');
   const lv = LEVELS[g.levelIdx];
-  text(ctx, `${S.level} ${lv.id} · ${ui.lang === 'zh' ? lv.nameZh : lv.nameEn}`, 18, 44, 15, PAL.brass, 'left');
+  text(ctx, `${S.level} ${lv.id} · ${ui.lang === 'zh' ? lv.nameZh : lv.nameEn}`, 18, 39, 14, PAL.brass, 'left');
   for (let i = 0; i < g.diff.hull; i++) heart(ctx, 318 + i * 26, 20, 1.1, i < g.hull);
   sprite(ctx, 'hero', 322, 44, 34);
   text(ctx, `×${Math.max(0, g.lives)}`, 344, 44, 16, PAL.hero, 'left');
@@ -858,26 +927,38 @@ function drawHud(ctx, g, ui, S) {
     ctx.fillStyle = PAL.accent;
     ctx.fillRect(668, 35, 148 * Math.max(0, g.chainTimer / 2.6), 6);
   }
-  // route progress to the boss (left, under level name)
-  ctx.fillStyle = 'rgba(250,240,202,.28)'; ctx.fillRect(18, 53, 250, 4);
+  // route progress + distance/goal (same numbers the bar shows; dist is
+  // capped at the goal so the boss fight reads "560 / 560m", never over)
+  const frac = Math.min(1, g.dist / lv.len);
+  ctx.fillStyle = 'rgba(250,240,202,.28)'; ctx.fillRect(18, 52, 150, 4);
   ctx.fillStyle = PAL.brass;
-  ctx.fillRect(18, 53, 250 * Math.min(1, g.dist / lv.len), 4);
-  sprite(ctx, 'option', 18 + 250 * Math.min(1, g.dist / lv.len), 53, 24);
+  ctx.fillRect(18, 52, 150 * frac, 4);
+  sprite(ctx, 'option', 18 + 150 * frac, 52, 20);
+  text(ctx, `${Math.floor(Math.min(g.dist, lv.len) / 10)} / ${lv.len / 10}m`, 180, 52, 13, PAL.brass, 'left');
   button(ctx, UI.lang, ui.lang === 'zh' ? 'EN' : '中文', false, 19);
-  if (g.mode === 'play') button(ctx, UI.pauseBtn, '❚❚', false, 20);
+  if (g.mode === 'play') {
+    button(ctx, UI.pauseBtn, '❚❚', false, 20);
+    button(ctx, UI.muteBtn, ui.muted ? 'M:OFF' : 'M:ON', !!ui.muted, 16);
+  }
 
   const b = g.boss;
   if (b && b.entered) {
+    // Name / HP bar / core hint live in one pill below the HUD strip
+    // (HUD ends y58, pill y64-140) so none of them can overlap the HUD,
+    // each other, or pale clouds behind them.
+    panel(ctx, 215, 64, 530, 76, 0.55);
     const name = ui.lang === 'zh' ? lv.bossZh : lv.bossEn;
     text(ctx, `${name}${b.phase === 2 ? '  ⚠' : ''}`, 480, 82, 23, '#ffb3a0');
     ctx.fillStyle = 'rgba(20,15,12,.75)'; ctx.fillRect(230, 96, 500, 17);
     ctx.strokeStyle = PAL.brass; ctx.lineWidth = 2; ctx.strokeRect(230, 96, 500, 17);
-    const frac = Math.max(0, b.hp / b.maxHp);
-    ctx.fillStyle = frac > 0.5 ? PAL.accent : '#e63946';
-    ctx.fillRect(232, 98, 496 * frac, 13);
+    const hpFrac = Math.max(0, b.hp / b.maxHp);
+    ctx.fillStyle = hpFrac > 0.5 ? PAL.accent : '#e63946';
+    ctx.fillRect(232, 98, 496 * hpFrac, 13);
     text(ctx, S.core, 480, 128, 14, PAL.hero);
   }
-  // touch controls (always visible, translucent on desktop)
+  // Touch controls appear only after the first touch pointer, so desktop
+  // play (and the clear/win panels) stay clean.
+  if (g.mode !== 'play' || !ui.touchSeen) return;
   for (const [btn, label] of [[UI.fire, S.fire], [UI.bomb, S.bomb]]) {
     ctx.save();
     ctx.fillStyle = 'rgba(74,50,34,.55)';
@@ -931,8 +1012,8 @@ function draw(ctx, g, ui) {
     text(ctx, 'PAPER POST', 480, 74, 74, PAL.hero);
     text(ctx, ui.lang === 'zh' ? '紙飛機郵差' : 'THE FOX COURIER', 480, 122, 26, PAL.accent);
     text(ctx, S.sub, 480, 152, 19, PAL.hero);
-    panel(ctx, 168, 268, 624, 130, 0.52);
-    S.how.forEach((line, i) => text(ctx, line, 480, 290 + i * 25, 17, PAL.hero));
+    panel(ctx, 148, 246, 664, 150, 0.52);
+    S.how.forEach((line, i) => text(ctx, line, 480, 267 + i * 23, 17, PAL.hero));
     const diffs = ['easy', 'normal', 'hard'];
     UI.diff.forEach((r, i) => button(ctx, r, S.diff[i], ui.difficulty === diffs[i], 19));
     button(ctx, UI.start, `✉ ${S.start}`, true, 27);
@@ -951,6 +1032,15 @@ function draw(ctx, g, ui) {
       if (g.mode === 'win') text(ctx, S.winSub, 480, 272, 18, PAL.hero);
       else text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn}`, 480, 272, 18, PAL.brass);
       statsLines(ctx, g, S, 312);
+      if (g.mode === 'win' && ui.newBest) {
+        ctx.save(); ctx.translate(648, 142); ctx.rotate(-0.16);
+        ctx.fillStyle = '#e63946'; ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.roundRect(-92, -21, 184, 42, 12); ctx.fill(); ctx.stroke();
+        ctx.restore();
+        ctx.save(); ctx.translate(648, 142); ctx.rotate(-0.16);
+        text(ctx, S.newBest, 0, 1, 21, '#ffffff');
+        ctx.restore();
+      }
       button(ctx, UI.confirm, g.mode === 'win' ? S.again : S.next, true, 25);
     } else if (g.mode === 'over') {
       ctx.fillStyle = 'rgba(20,15,12,.5)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -961,9 +1051,18 @@ function draw(ctx, g, ui) {
       statsLines(ctx, g, S, 318);
       button(ctx, UI.confirm, S.again, true, 25);
     }
+    if (g.levelBanner > 0 && g.mode === 'play' && !g.boss && g.warning <= 0 && g.respawnBanner <= 0) {
+      // Level banner sits below the HUD strip (ends y58), never over it.
+      panel(ctx, 280, 132, 400, 84, 0.5);
+      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id}`, 480, 160, 38, '#ffd166');
+      text(ctx, ui.lang === 'zh' ? LEVELS[g.levelIdx].nameZh : LEVELS[g.levelIdx].nameEn, 480, 196, 20, PAL.hero);
+    }
     if (g.respawnBanner > 0 && g.mode === 'play') {
-      text(ctx, S.respawn, 480, 150, 40, '#ffd166');
-      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${S.respawnSub}`, 480, 188, 18, PAL.hero);
+      // Below the boss pill (ends y140) so a boss-checkpoint respawn
+      // banner never covers the boss name/HP bar.
+      panel(ctx, 260, 148, 440, 76, 0.5);
+      text(ctx, S.respawn, 480, 174, 36, '#ffd166');
+      text(ctx, `${S.level} ${LEVELS[g.levelIdx].id} · ${S.respawnSub}`, 480, 206, 17, PAL.hero);
     }
     if (g.mode === 'continue') {
       ctx.fillStyle = 'rgba(20,15,12,.55)'; ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -1028,6 +1127,9 @@ const ui = {
   difficulty: store.get('pp_diff', 'normal'),
   best: Number(store.get('pp_best', '0')) || 0,
   paused: false,
+  muted: store.get('pp_muted', '0') === '1',
+  touchSeen: false,
+  newBest: false,
   time: 0,
 };
 if (!['en', 'zh'].includes(ui.lang)) ui.lang = 'zh';
@@ -1036,16 +1138,26 @@ if (!['easy', 'normal', 'hard'].includes(ui.difficulty)) ui.difficulty = 'normal
 const seed = Number(params.get('seed')) || (Math.floor(Math.random() * 1e9) + 1);
 const game = createGame(seed, ui.difficulty);
 
+// Effective mute = user's M toggle OR paused. Neither overrides the other.
+function applyMute() { setMuted(ui.muted || ui.paused); }
+function toggleMute() {
+  ui.muted = !ui.muted;
+  store.set('pp_muted', ui.muted ? '1' : '0');
+  applyMute();
+}
 function beginRun() {
   game.difficulty = ui.difficulty;
   startRun(game);
-  ui.paused = false; setMuted(false);
+  ui.paused = false; ui.newBest = false;
+  applyMute();
   unlockAudio(); startMusic();
 }
 function setPaused(p) {
   ui.paused = p;
-  setMuted(p); // sound muted while paused
-  pointers.clear();
+  applyMute(); // sound muted while paused (user mute still honoured)
+  // Held inputs are NOT dropped: keys/pointers stay registered, so a
+  // climb/fire held through pause resumes the moment you unpause.
+  // (Pause-menu clicks never enter `pointers`, so they can't leak in.)
 }
 
 // --- screenshot staging (?shot=title|play|boss|clear|end) ---
@@ -1055,7 +1167,7 @@ function stageShot(name) {
   game.levelIdx = 1; // Clock-Tower Town reads best vs the concept
   game.shotLv = 3; game.option = true; game.score = 12400;
   game.chain = 14; game.chainTimer = 2; game.kills = 23; game.ringsGot = 8;
-  game.dist = 2600; game.scroll = 2600;
+  game.dist = 2600; game.scroll = 2600; game.levelBanner = 0;
   game.courier.y = 262;
   const foe = (kind, x, y, hp) => game.foes.push({
     kind, x, y, baseY: y, hp, maxHp: hp, r: kind === 'tank' ? 42 : 30,
@@ -1069,27 +1181,36 @@ function stageShot(name) {
   if (name === 'boss') {
     game.foes = game.foes.slice(0, 2);
     game.dist = LEVELS[1].len; game.bossSpawned = true;
-    game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 210, maxHp: 340,
+    game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 830, maxHp: 1350,
       r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, phase: 1, dash: 0, flash: 0 };
     game.eshots.push({ x: 560, y: 210, vx: -200, vy: 30, r: 9, grazed: false });
     game.eshots.push({ x: 610, y: 300, vx: -210, vy: -24, r: 9, grazed: false });
   }
+  if (name === 'respawn') { // boss-checkpoint respawn banner vs boss pill
+    game.dist = LEVELS[1].len; game.bossSpawned = true; game.respawnBanner = 1.9;
+    game.boss = { kind: 'envelope', x: 762, y: 252, baseY: 262, hp: 1350, maxHp: 1350,
+      r: 104, t: 2, entered: true, atkCd: 9, summonCd: 9, phase: 1, dash: 0, flash: 0 };
+  }
+  if (name === 'level') { game.levelBanner = 2.4; game.dist = 120; game.foes = []; game.rings = []; }
   if (name === 'clear' || name === 'end') {
     game.foes = []; game.bullets = []; game.capsules = [];
     game.clearStats = { level: name === 'end' ? 3 : 2, score: 38600, kills: 61,
       rings: 14, graze: 19, bestChain: 32, hull: 4, final: name === 'end' };
     game.score = 38600;
-    if (name === 'end') game.levelIdx = 2;
+    if (name === 'end') { game.levelIdx = 2; ui.newBest = true; ui.best = 38600; }
+    game.dist = LEVELS[game.levelIdx].len; // boss beaten = goal reached
     game.mode = name === 'end' ? 'win' : 'clear';
   }
 }
+if (params.get('touch') === '1') ui.touchSeen = true; // screenshot staging
 const shot = params.get('shot');
 if (shot) stageShot(shot);
 
 // --- input ---
 const keys = new Set();
 const pointers = new Map(); // id -> {x,y,role}
-let bombQueued = false, confirmQueued = false;
+let bombUntil = 0, confirmQueued = false;
+const queueBomb = () => { bombUntil = performance.now() + 950; }; // input buffer
 
 const toGame = (e) => {
   const r = canvas.getBoundingClientRect();
@@ -1110,6 +1231,7 @@ function pressConfirm() {
 
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  if (e.pointerType === 'touch') ui.touchSeen = true; // reveals FIRE/BOMB
   unlockAudio(); startMusic();
   const p = toGame(e);
   if (inRect(p, UI.lang)) { toggleLang(); return; }
@@ -1127,16 +1249,17 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (game.mode === 'play' && inRect(p, UI.pauseBtn)) { setPaused(true); return; }
+  if (game.mode === 'play' && inRect(p, UI.muteBtn)) { toggleMute(); return; }
   if (game.mode !== 'play') {
     if (game.mode === 'continue' && inRect(p, UI.titleBtn)) { game.mode = 'title'; return; }
     if (inRect(p, UI.confirm)) pressConfirm();
     return;
   }
   let role = 'climb';
-  if (inCircle(p, UI.fire)) role = 'fire';
-  else if (inCircle(p, UI.bomb)) { role = 'bomb'; bombQueued = true; }
+  if (ui.touchSeen && inCircle(p, UI.fire)) role = 'fire';
+  else if (ui.touchSeen && inCircle(p, UI.bomb)) { role = 'bomb'; queueBomb(); }
   pointers.set(e.pointerId, { ...p, role });
-  canvas.setPointerCapture?.(e.pointerId);
+  try { canvas.setPointerCapture?.(e.pointerId); } catch { /* synthetic/inactive pointer */ }
 });
 canvas.addEventListener('pointermove', (e) => {
   const cur = pointers.get(e.pointerId);
@@ -1149,16 +1272,17 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
-  if (e.repeat) return;
-  keys.add(e.code);
+  keys.add(e.code); // before the repeat guard: a key held through a
+  if (e.repeat) return; // blur/pause re-registers instead of being lost
   unlockAudio(); startMusic();
   if (e.code === 'KeyL') toggleLang();
+  if (e.code === 'KeyM') toggleMute();
   if (e.code === 'KeyT' && game.mode === 'continue') game.mode = 'title';
   if ((e.code === 'KeyP' || e.code === 'Escape') && game.mode === 'play') setPaused(!ui.paused);
   if (ui.paused && e.code === 'Enter') setPaused(false);
   if (ui.paused && e.code === 'KeyR') { restartLevel(game); setPaused(false); }
   if (ui.paused && (e.code === 'KeyT' || e.code === 'KeyQ')) { game.mode = 'title'; setPaused(false); }
-  if (e.code === 'KeyX' || e.code === 'KeyK') bombQueued = true;
+  if (e.code === 'KeyX' || e.code === 'KeyK') queueBomb();
   if (e.code === 'Enter' || (e.code === 'Space' && game.mode !== 'play')) pressConfirm();
   if (game.mode === 'title' && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) {
     ui.difficulty = ['easy', 'normal', 'hard'][Number(e.code.slice(-1)) - 1];
@@ -1167,16 +1291,45 @@ addEventListener('keydown', (e) => {
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 
+// --- gamepad (standard mapping): stick/dpad climb+throttle, A/X fire,
+// B/Y bomb, Start pause/confirm. Polled every frame, so held pad inputs
+// survive pause exactly like held keys. ---
+const pad = { climb: false, throttle: 0, fire: false, connected: false };
+let padPrev = [];
+function pollGamepad() {
+  pad.climb = false; pad.throttle = 0; pad.fire = false; pad.connected = false;
+  let gp = null;
+  try { gp = (navigator.getGamepads?.() || []).find((g) => g && g.connected); } catch { gp = null; }
+  if (!gp) { padPrev = []; return; }
+  pad.connected = true;
+  const btn = (i) => !!gp.buttons?.[i]?.pressed;
+  const edge = (i) => btn(i) && !padPrev[i];
+  const ax = gp.axes?.[0] || 0, ay = gp.axes?.[1] || 0;
+  pad.climb = ay < -0.35 || btn(12); // stick up / dpad up
+  pad.throttle = (ax > 0.35 || btn(15) ? 1 : 0) - (ax < -0.35 || btn(14) ? 1 : 0);
+  pad.fire = btn(0) || btn(2); // A / X
+  if ([0, 1, 2, 3, 9].some(edge)) { unlockAudio(); startMusic(); }
+  if (edge(1) || edge(3)) { if (game.mode === 'play' && !ui.paused) queueBomb(); } // B / Y
+  if (edge(9)) { // Start: pause in play, confirm elsewhere
+    if (game.mode === 'play') setPaused(!ui.paused);
+    else pressConfirm();
+  }
+  if (edge(0) && game.mode !== 'play') pressConfirm(); // A confirms menus
+  else if (edge(0) && ui.paused) setPaused(false);
+  padPrev = (gp.buttons || []).map((b) => !!b.pressed);
+}
+
 function readInput() {
   const roles = new Set([...pointers.values()].map((p) => p.role));
   const mouseClimb = roles.has('climb');
   return {
-    climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb,
-    throttle: (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)
-            - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0),
+    climb: keys.has('ArrowUp') || keys.has('KeyW') || mouseClimb || pad.climb,
+    throttle: Math.max(-1, Math.min(1,
+      (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)
+      - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) + pad.throttle)),
     // mouse/touch hold on the field climbs AND fires; FIRE button fires only
-    fire: keys.has('Space') || keys.has('KeyJ') || roles.has('fire') || mouseClimb,
-    bomb: bombQueued,
+    fire: keys.has('Space') || keys.has('KeyJ') || roles.has('fire') || mouseClimb || pad.fire,
+    bomb: performance.now() < bombUntil,
     confirm: confirmQueued,
   };
 }
@@ -1185,6 +1338,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && game.mode === 'play' && !ui.paused) setPaused(true);
 });
 addEventListener('blur', () => {
+  keys.clear(); // keyup can be missed while unfocused; a still-held key
+  // re-registers via key-repeat on refocus, so resume keeps held inputs
   if (game.mode === 'play' && !ui.paused) setPaused(true);
 });
 
@@ -1194,9 +1349,12 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
+  if (!shot) pollGamepad();
+  setMusicIntensity(game.boss?.entered ? (game.boss.phase >= 2 ? 2 : 1) : 0);
   if (!ui.paused) ui.time += dt;
   if (!ui.paused && !shot) {
     acc += dt;
+    const bombsBefore = game.bombs;
     const input = readInput();
     let guard = 0;
     while (acc >= 1 / 60 && guard++ < 6) {
@@ -1204,11 +1362,15 @@ function frame(now) {
       acc -= 1 / 60;
       input.bomb = false; input.confirm = false;
     }
-    bombQueued = false; confirmQueued = false;
+    if (game.bombs < bombsBefore) bombUntil = 0; // buffered bomb consumed
+    confirmQueued = false;
     for (const ev of game.events.splice(0)) playEvent(ev);
     if ((game.mode === 'win' || game.mode === 'over') && savedBestFor !== `${game.mode}:${game.score}`) {
       savedBestFor = `${game.mode}:${game.score}`;
-      if (game.score > ui.best) { ui.best = game.score; store.set('pp_best', String(ui.best)); }
+      if (game.score > ui.best) {
+        ui.best = game.score; ui.newBest = true;
+        store.set('pp_best', String(ui.best));
+      }
     }
     if (game.mode === 'title') game.scroll += dt * 26; // gentle backdrop drift
   }
@@ -1225,9 +1387,11 @@ window.__paperPost = () => ({
   lives: game.lives, respawns: game.respawns, continues: game.continues,
   courierY: Math.round(game.courier.y), vy: Math.round(game.courier.vy),
   lang: ui.lang, difficulty: ui.difficulty, paused: ui.paused, dist: Math.round(game.dist),
+  muted: ui.muted, touchSeen: ui.touchSeen, newBest: ui.newBest, best: ui.best,
+  pad: { ...pad }, pointers: pointers.size,
 });
 
 // Debug handle for headless respawn/checkpoint verification.
-window.__paperPostDebug = { game, hurtCourier };
+window.__paperPostDebug = { game, hurtCourier, musicState };
 
 })();
